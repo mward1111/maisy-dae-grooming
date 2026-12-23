@@ -1,0 +1,109 @@
+import { endOf } from './booking'
+import { getClient, getPet, KINDS, Problem, type Appt, type Client, type Kind, type Outcome, type Pet, type State } from './state'
+import { addDays, dateLabel, dateOf, daysBetween, stamp, timeLabel } from './time'
+
+export const PLACEHOLDERS = ['client', 'pet', 'shop', 'date', 'time', 'confirm'] as const
+const CONFIRM = 'Reply YES to confirm. '
+
+export interface TextItem {
+  key: string; kind: Kind; client: Client; pet: Pet; appt?: Appt; body: string
+  by: 'text' | 'call'
+  /** The messages app was opened, but nobody has said whether it was sent. */
+  opened: boolean
+}
+
+export function fillWording(wording: string, values: Record<(typeof PLACEHOLDERS)[number], string>) {
+  return wording.replace(/\{(\w+)\}/g, (all, k) => (k in values ? values[k as 'pet'] : all)).replace(/ {2,}/g, ' ').trim()
+}
+
+export function writeText(s: State, kind: Kind, petId: number, a?: Appt): string {
+  const pet = getPet(s, petId)
+  return fillWording(s.settings.wording[kind], {
+    client: getClient(s, pet.clientId).firstName, pet: pet.name, shop: s.settings.shopName,
+    date: a ? dateLabel(a.start) : '', time: a ? timeLabel(a.start) : '',
+    confirm: a?.status === 'unconfirmed' ? CONFIRM : '',
+  })
+}
+
+function item(s: State, kind: Kind, key: string, petId: number, a?: Appt): TextItem {
+  const pet = getPet(s, petId), client = getClient(s, pet.clientId)
+  return {
+    key, kind, client, pet, appt: a, body: writeText(s, kind, petId, a),
+    by: client.prefersCall ? 'call' : 'text', opened: s.texts.some(t => t.key === key && t.outcome === 'opened'),
+  }
+}
+
+/** The one text this appointment needs now, if any. */
+function textFor(s: State, a: Appt, now: string): TextItem | null {
+  if (!getPet(s, a.petId).active) return null
+  const key = (k: Kind) => (k === 'ready' || k === 'cancelled' ? `${k}:${a.id}` : `${k}:${a.id}:${a.moves}`)
+  const handled = (k: Kind) => s.texts.find(t => t.key === key(k) && t.outcome !== 'opened')
+  const offer = (k: Kind) => (handled(k) ? null : item(s, k, key(k), a.petId, a))
+
+  if (a.status === 'ready') return daysBetween(a.start, now) <= 1 ? offer('ready') : null
+  if (a.start <= now) return null
+  if (a.status === 'cancelled') return a.tell ? offer('cancelled') : null
+  if (a.status !== 'unconfirmed' && a.status !== 'confirmed') return null
+
+  const days = daysBetween(now, a.start)
+  const { remindDays } = s.settings
+  const wantsReminder = daysBetween(a.timeSetAt, a.start) > remindDays
+  const first: Kind = a.moves ? 'moved' : 'booked'
+  const asked = wantsReminder && days <= remindDays ? 'reminder' : first
+  if (!handled(asked) && (asked === 'reminder' || a.tell)) return offer(asked)
+  const last = handled(asked)
+  if (days === 1 && a.status === 'unconfirmed' && last && dateOf(last.at) < dateOf(now)) return offer('nudge')
+  return null
+}
+
+const URGENCY: Kind[] = ['ready', 'cancelled', 'moved', 'nudge', 'reminder', 'booked']
+export function textsToSend(s: State, nowDate: Date): TextItem[] {
+  const now = stamp(nowDate)
+  return s.appts
+    .filter(a => endOf(a) >= addDays(dateOf(now), -2))
+    .map(a => textFor(s, a, now))
+    .filter(t => t !== null)
+    .sort((a, b) => URGENCY.indexOf(a.kind) - URGENCY.indexOf(b.kind) || a.appt!.start.localeCompare(b.appt!.start))
+}
+
+export function logText(s: State, t: TextItem, outcome: Outcome, now: Date) {
+  s.texts = s.texts.filter(x => x.key !== t.key)
+  s.texts.push({ key: t.key, kind: t.kind, clientId: t.client.id, petId: t.pet.id, apptId: t.appt?.id, body: t.body, at: stamp(now), outcome })
+}
+/** "Not sent": offer it again. */
+export const forgetText = (s: State, key: string) => { s.texts = s.texts.filter(x => x.key !== key) }
+
+/** `?&body=` is the form that both iPhone and Android accept. */
+export const textLink = (phone: string, body: string) => `sms:${phone}?&body=${encodeURIComponent(body)}`
+
+export function saveWording(s: State, kind: Kind, body: string) {
+  if (!KINDS.includes(kind)) throw new Problem('Unknown text.')
+  if (!body.trim()) throw new Problem("The wording can't be empty.")
+  const bad = [...body.matchAll(/\{(.*?)\}/g)].find(m => !(PLACEHOLDERS as readonly string[]).includes(m[1]))
+  if (bad) throw new Problem(`${bad[0]} isn't a word the app can fill in.`)
+  s.settings.wording[kind] = body.trim()
+}
+
+export interface Due { pet: Pet; client: Client; lastVisit: string; dueOn: string; lastTexted: string | null; text: TextItem | null }
+export function dueBack(s: State, nowDate: Date): Due[] {
+  const now = stamp(nowDate), today = dateOf(now), out: Due[] = []
+  for (const pet of s.pets) {
+    if (!pet.active) continue
+    const mine = s.appts.filter(a => a.petId === pet.id)
+    if (mine.some(a => ['unconfirmed', 'confirmed', 'checked_in', 'ready'].includes(a.status) && endOf(a) > now)) continue
+    const lastVisit = mine.filter(a => a.status === 'done').map(a => dateOf(a.start)).sort().at(-1)
+    if (!lastVisit) continue
+    const dueOn = addDays(lastVisit, pet.rebookWeeks * 7)
+    if (dueOn > addDays(today, 7)) continue
+    const texts = s.texts.filter(t => t.kind === 'rebook' && t.petId === pet.id && dateOf(t.at) > lastVisit)
+    const sent = texts.filter(t => t.outcome === 'sent').map(t => dateOf(t.at)).sort().at(-1) ?? null
+    const client = getClient(s, pet.clientId)
+    const recent = sent !== null && daysBetween(sent, today) < 14
+    const open = texts.find(t => t.outcome === 'opened')
+    out.push({
+      pet, client, lastVisit, dueOn, lastTexted: sent,
+      text: recent || client.noPromos ? null : item(s, 'rebook', open?.key ?? `rebook:${pet.id}:${today}`, pet.id),
+    })
+  }
+  return out.sort((a, b) => a.dueOn.localeCompare(b.dueOn))
+}
