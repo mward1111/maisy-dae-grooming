@@ -15,7 +15,7 @@
 - Instants are stored as UTC ISO strings (`2027-01-12T19:00:00.000Z`); calendar dates as `YYYY-MM-DD`; money as integer cents; phones as `+1XXXXXXXXXX`.
 - All date arithmetic happens in the shop's time zone, through `src/time.ts`.
 - Rule functions never read the clock; `now: Date` is a parameter.
-- Texts go out from 9:00 to 20:00 shop time, except `ready`.
+- Texts go out from 9:00 to 20:00 shop time, except `ready` and the automatic thank-you to a reply.
 - No text without `text_ok_at`, after `opted_out_at`, or about an inactive pet. `rebook` also needs `promo_ok_at`.
 - Statuses: `unconfirmed confirmed checked_in ready done cancelled no_show`.
 - Text kinds: `booked reminder nudge moved cancelled ready rebook`.
@@ -65,7 +65,7 @@
   - `localDate(utc: string, zone: string): string`; `dateLabel(utc, zone): string` → `Tue Jan 12`; `timeLabel(utc, zone): string` → `2:00 PM`
   - `addLocalDays(utc: string, days: number, zone: string): string`; `atLocalTime(utc: string, time: string, zone: string): string` (same local date, given time)
   - `nextTextTime(now: Date, zone: string): string` (`now` if within 9:00–20:00, otherwise the next 9:00)
-  - `normalizePhone(raw: string): string | null`
+  - `normalizePhone(raw: string): string | null`; `formatPhone(e164: string): string` → `(555) 234-5678`, used wherever a phone is shown or texted
   - `getSettings(db): Settings`; `saveSettings(db, s: Settings): void`; `getTemplate(db, kind: Kind): string`; `saveTemplate(db, kind: Kind, body: string): { ok: true } | { ok: false; error: string }`
   - `test/helpers.ts`: `testDb(): Db` (`:memory:`)
 
@@ -110,7 +110,7 @@ Default settings: `My Grooming Shop`, empty phone, `America/New_York`, `08:00`, 
 | ready | `{pet} is all done and ready for pickup at {shop}!` |
 | rebook | `Hi {client}, {pet} is due for a groom at {shop}. Reply here or call {phone} to book. Reply STOP to opt out.` |
 
-- [ ] **Step 1: Create the project files**, run `npm install`, and commit the lockfile with this task.
+- [ ] **Step 1: Create the project files** (scripts: `start` = `tsx --env-file-if-exists=.env src/main.ts`, `test` = `tsc && vitest run`), run `npm install`, and commit the lockfile with this task.
 - [ ] **Step 2: Write the failing tests**
 
 ```ts
@@ -228,7 +228,7 @@ test('last done visit of the same service sets the length; price stays current',
 
 Rules:
 - Minutes must be 5–600. `in_past` means before the start of today in shop time, so a walk-in earlier today can be logged.
-- Only `cancelled` frees a slot. Intervals are half-open. The slot is full if, at the new start or at any existing start inside the new interval, `capacity` or more others are under way.
+- Check `pet_busy` before `slot_full`. Only `cancelled` frees a slot. Intervals are half-open. The slot is full if, at the new start or at any existing start inside the new interval, `capacity` or more others are under way.
 - Check and write in one transaction. `move` ignores the appointment itself, sets `unconfirmed`, adds 1 to `moves`, sets `time_set_at = now`, and is allowed only from `unconfirmed` or `confirmed`.
 - Allowed changes: unconfirmed → confirmed, checked_in, cancelled, no_show; confirmed → unconfirmed, checked_in, cancelled, no_show; checked_in → confirmed, ready, done; ready → checked_in, done; done → ready; no_show → unconfirmed.
 
@@ -282,11 +282,12 @@ Rules:
 - Out-message statuses: `queued sending sent delivered failed dropped`.
 - Keys: `booked:{id}`, `cancelled:{id}`, `ready:{id}`, `{kind}:{id}:{moves}` for reminder, nudge and moved, `rebook:{petId}:{local date}`.
 - `send_after` is `now` for `ready` and `nextTextTime(now)` otherwise. `{client}` is the first name. `{confirm}` is `Reply C to confirm. ` when unconfirmed, otherwise empty.
-- `booked` and `moved` are not queued for a start time already past. Queueing `moved` or `cancelled` first calls `dropWaiting`.
+- Apart from `ready`, nothing is queued (`not_allowed`) if `send_after` would be at or after the appointment's start.
+- `move` and `setStatus(..., 'cancelled')` call `dropWaiting` themselves, so an out-of-date text is dropped even when staff choose not to text the client.
 - `queueDueReminders` does nothing outside 9:00–20:00. For each future unconfirmed or confirmed appointment:
   - Nudge is due at 9:00 the local day before, if unconfirmed, and only while it is still that local day.
   - Reminder is due at `addLocalDays(starts_at, -2)`, raised to 9:00 or pulled back to 19:59 if outside texting hours, for 24 hours after that moment.
-  - Skip either if its due moment is before `time_set_at`. If the nudge is due, don't also queue an unsent reminder.
+  - Skip either if its due moment is before `time_set_at`. Skip the reminder if the nudge is due now or was already queued.
 
 - [ ] **Step 1: Write the failing tests** (Bella, Tue 2027-01-12 14:00 New York, booked Jan 4; `run(local)` calls `queueDueReminders` at that local time and returns the kinds queued)
 
@@ -316,6 +317,10 @@ test('permissions', () => {
   expect(queueRebook(db, petWithoutPromo, now)).toBe('not_allowed')
   expect(queueRebook(db, inactivePet, now)).toBe('not_allowed')
 })
+test('no reminder after a nudge was answered', () => { run('2027-01-11 10:00'); confirm(); expect(run('2027-01-11 10:05')).toEqual([]) })
+test('booked at 9 PM for 8 AM: too late to text', () => expect(queueLateBooking()).toBe('not_allowed'))
+test('quiet cancel still drops the waiting text', () => { /* booked 9 PM for 2 PM next day, then setStatus cancelled */
+  expect(messageStatus('booked')).toBe('dropped') })
 ```
 
 - [ ] **Step 2: Run** `npm test`. Expected: FAIL.
@@ -333,7 +338,7 @@ test('permissions', () => {
   - `interface Sms { practice: boolean; send(to: string, body: string): Promise<{ sid: string }> }`
   - `practiceSms(): Sms` (sids `SIM-` plus a UUID); `twilioSms(cfg: { accountSid; authToken; from; publicUrl: string }): Sms` (sets `statusCallback` to `{publicUrl}/hooks/sms-status`, 15-second timeout)
   - `flush(db, sms: Sms, now: Date): Promise<{ sent: number; failed: number }>`
-  - `retry(db, messageId: number, now: Date): boolean` (failed rows only; false once the appointment has started, except `ready`)
+  - `retry(db, messageId: number, now: Date): boolean` (failed rows only; except for `ready` and `rebook`, false once the appointment has started, or if the text was created before `time_set_at` and so names an old time)
   - `handleInbound(db, m: { from; body; sid: string }, now: Date): { reply: string | null }`
   - `handleDelivery(db, sid: string, status: string, errorCode?: string): void`
   - `needsAttention(db, now: Date): { replies: Message[]; failed: Message[] }`; `markRead(db, id, now): void`
@@ -364,6 +369,7 @@ test('C to an old text does not confirm a moved time', () => { /* booked text se
 test('CANCEL opts out and is shown', () => { text('CANCEL'); expect(client().opted_out_at).not.toBeNull(); expect(unread()).toHaveLength(1)
   expect(status(appt)).toBe('unconfirmed') })
 test('ordinary replies are shown', () => { text("can't make it"); expect(unread()[0].body).toBe("can't make it") })
+test('an old time cannot be re-sent', () => { /* booked text failed, then moved */ expect(retry(db, failedId, later)).toBe(false) })
 test('repeat delivery of one reply is stored once', () => { text('hi', 'SM1'); text('hi', 'SM1'); expect(unread()).toHaveLength(1) })
 ```
 
@@ -429,7 +435,7 @@ Decisions:
 Decisions:
 - One main button per row: unconfirmed and confirmed → `Check in`; checked_in → `Ready, text owner`, or `Ready` if the client can't be texted; ready → `Picked up`. Other changes are on the appointment page.
 - Booking, moving, cancelling and ready each queue their text, then `flush` before redirecting. A failed text never undoes the change. Move and cancel have `Text the client`, ticked by default. Going back to ready does not text again.
-- After booking, a notice says what happened: `Booked. Confirmation text sent.`, `Booked. The text will go out at 9 AM.` or `Booked. No text: Dana hasn't agreed to texts.`
+- After booking, a notice says what happened: `Booked. Confirmation text sent.`, `Booked. The text will go out at 9 AM.` `Booked. No text: Dana hasn't agreed to texts.`, `Booked. No text: Dana replied STOP.` or `Booked. No text: it's too close to the appointment.`
 - Errors keep the typed values: slot_full → `That time is full. Pick another time.`; pet_busy → `{pet} already has an appointment then.`; in_past → `That day has already passed.`
 - `booking.js` fills in length and price from `/api/suggest`, but never overwrites a value the person has edited. The form works without it.
 
