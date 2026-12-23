@@ -1,4 +1,4 @@
-# Grooming shop app: design (one device, no texting service)
+# Maisy Dae Grooming: app design (one device, no texting service)
 
 Replaces the first version, which used a paid host and Twilio. **(my call)** marks choices nobody has confirmed.
 

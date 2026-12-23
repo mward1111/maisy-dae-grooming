@@ -12,6 +12,8 @@
 
 ## Global Constraints
 
+- The app and the default shop name are `Maisy Dae Grooming`.
+
 - No network requests at run time. Everything ships in `dist/index.html`, plus a manifest, service worker and icons for installing.
 - Times are local wall-clock strings `YYYY-MM-DDTHH:mm`; dates `YYYY-MM-DD`; money integer cents; phones `+1XXXXXXXXXX`.
 - Logic never reads the clock. User-facing failures throw `Problem(message)` and leave data unchanged.
