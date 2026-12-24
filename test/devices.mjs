@@ -92,6 +92,19 @@ await visit(c, '#/settings/backup'); await see(c, "This device's earlier book");
 await tap(c, 'Add them to my shop'); await see(c, 'Added 1 client'); await visit(c, '#/clients'); await see(c, 'Eve'); await see(c, 'Dana'); await c.close()
 console.log('joining with clients of its own: set aside, then added safely')
 
+// 4a3. Sample data: clearing it keeps a real client added on top
+const e = await open({ width: 390, height: 844 })
+await tap(e, 'Look around with sample data'); await see(e, 'Sample data'); await visit(e, '#/client/new'); await e.getByLabel('First name').fill('Real'); await e.getByLabel('Mobile phone').fill('5555550120'); await tap(e, 'Save and add their pet'); await see(e, 'New pet')
+await tap(e, 'Clear it'); await see(e, 'The 1 client you added stays'); await shot(e, 'clear-sample'); await tap(e, 'Clear sample data'); await e.getByRole('heading', { name: 'Today' }).waitFor(); await e.waitForTimeout(300); await visit(e, '#/clients'); await see(e, 'Real'); assert.equal(await e.locator('.item').count(), 1); await e.close()
+console.log('clearing sample data: the real client stays')
+
+// 4a4. The computer leaves, books a visit on its own, and comes back
+await visit(b, '#/settings/devices'); await tap(b, 'Stop syncing this device'); await b.locator('.confirm').getByRole('button', { name: 'Stop syncing' }).click(); await see(b, 'Only this device')
+await visit(b, '#/client/new'); await b.getByLabel('First name').fill('Away'); await b.getByLabel('Mobile phone').fill('5555550121'); await tap(b, 'Save and add their pet'); await see(b, 'New pet')
+await visit(b, '#/settings/devices'); await tap(b, 'Join my shop'); await see(b, 'changes made here since then are added'); await b.getByLabel('Shop password').fill('three random words'); await b.getByRole('button', { name: 'Join my shop' }).last().click(); await see(b, 'Connected')
+await visit(a, '#/clients'); await a.evaluate(() => dispatchEvent(new Event('online'))); await see(a, 'Away'); await visit(b, '#/clients'); await see(b, 'Dana'); await see(b, 'Away')
+console.log('leaving and coming back: changes kept')
+
 // 4b. The calendar link
 await visit(a, '#/settings/calendar'); await shot(a, 'calendar-off'); await tap(a, 'Make my calendar link'); await see(a, 'Add to Apple Calendar'); await shot(a, 'calendar')
 const link = await a.getByRole('link', { name: 'Add to Apple Calendar' }).getAttribute('href')

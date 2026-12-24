@@ -1,4 +1,5 @@
 import type { Snapshot } from './logic/backup'
+import { clearSample } from './logic/sample'
 import { dateOf, stamp } from './logic/time'
 import type { Base } from './logic/merge'
 import { emptyState, upgrade, VERSION, type State } from './logic/state'
@@ -11,6 +12,8 @@ const SAFE = { durability: 'strict' } as const
 const KEEP_COPIES = 5
 
 export interface SyncState { rev: number; k: string; records: Base; photos: string[] }
+/** A book this device had before joining a shop. */
+export interface Aside { date: string; state: State; photos: Record<string, string> }
 export const NO_SYNC = (): SyncState => ({ rev: 0, k: '', records: {}, photos: [] })
 export type Store = Awaited<ReturnType<typeof openStore>>
 
@@ -122,11 +125,13 @@ export async function openStore() {
       channel?.postMessage(1)
     },
 
+    /** Puts in a whole other book. Photos nothing uses any more are cleared later, by `keepCopy`. */
     async replace(snap: Snapshot) {
+      // A device that left its shop is no longer holding that shop's book, so it can't pick up where it left off.
+      if (!(await get('conn'))) { await set('left', undefined); await this.clearSync() }
       await run(async () => {
       const tx = db.transaction(['data', 'photos'], 'readwrite', SAFE), end = finished(tx)
       const photos = tx.objectStore('photos')
-      photos.clear()
       for (const [id, data] of Object.entries(snap.photos)) photos.put(data, id)
       tx.objectStore('data').put(snap.state, 'state')
       await end
@@ -137,7 +142,8 @@ export async function openStore() {
 
     /** One copy a day on this device, in case of a mistake or a bad update. */
     async keepCopy(date: string) {
-      if (await get('copy:' + date)) return
+      // An empty book, or one still arriving, is never worth going back to.
+      if (!state.clients.length || await get('joining') || await get('copy:' + date)) return
       await set('copy:' + date, state)
       for (const old of (await this.copies()).slice(KEEP_COPIES)) await set('copy:' + old, undefined)
       const keep = await this.photosInUse()
@@ -158,25 +164,51 @@ export async function openStore() {
     },
     /** The first version kept a joined device's own old book among the shop's copies, where "go back" could spread it. */
     async checkCopies() {
-      if (await get('copies-checked')) return
-      const ids = new Set(state.clients.map(c => c.id))
-      if (ids.size && await get('conn')) for (const d of await this.copies()) {
+      const checked = await get('copies-checked')
+      if (checked === 2) return
+      const ids = new Set(state.clients.map(c => c.id)), joined = !!(await get('conn'))
+      for (const d of await this.copies()) {
         const copy = await get<State>('copy:' + d)
-        if (!copy?.clients.length || copy.clients.some(c => ids.has(c.id))) continue
-        if (!(await get('before-join'))) await set('before-join', { date: d, state: copy, photos: {} })
+        if (copy?.clients.length) {
+          if (checked || !joined || !ids.size || copy.clients.some(c => ids.has(c.id))) continue
+          await this.addAside({ date: d, state: copy, photos: {} })
+        }
         await set('copy:' + d, undefined)
       }
-      await set('copies-checked', true)
+      await set('copies-checked', 2)
+    },
+    async asides(): Promise<Aside[]> {
+      const older = await get<Aside>('before-join'), list = (await get<Aside[]>('set-aside')) ?? []
+      return older ? [older, ...list] : list
+    },
+    async saveAsides(list: Aside[]) { await set('set-aside', list); await set('before-join', undefined) },
+    async addAside(a: Aside) { await this.saveAsides([...await this.asides(), a]) },
+    /** From a backup file. What was here can be brought back with `undoRestore`. */
+    async restore(snap: Snapshot) {
+      if (state.clients.length) await set('undo', state)
+      await this.replace(snap)
     },
     async undoRestore() { const old = await get('undo'); if (old) await this.goTo(upgrade(old)) },
     /** Changes the whole book, keeping the present one so it can be undone. */
     async goTo(book: State) {
       await set('undo', state)
-      await this.update(s => { const { lastBackup, calendar, zone } = s.settings; Object.assign(s, structuredClone(book)); Object.assign(s.settings, { lastBackup, calendar, zone }) })
+      await this.update(s => {
+        const { lastBackup, calendar, zone } = s.settings, sent = s.texts
+        Object.assign(s, structuredClone(book)); Object.assign(s.settings, { lastBackup, calendar, zone })
+        // Texts that went out can't be unsent, so they stay recorded, unless they told of a move that is now undone.
+        const moves = new Map(s.appts.map(a => [a.id, a.moves])), pets = new Set(s.pets.map(p => p.id)), all = new Map(s.texts.map(t => [t.key, t]))
+        for (const t of sent) {
+          if (!pets.has(t.petId) || (t.apptId && !moves.has(t.apptId))) continue
+          if (t.kind !== 'rebook' && Number(t.key.split(':')[2] ?? 0) > (moves.get(t.apptId!) ?? 0)) continue
+          all.set(t.key, t)
+        }
+        s.texts = [...all.values()]
+      })
     },
     /** Joining a shop: this device's own book is set aside where it can't be mistaken for the shop's. */
     async setAside(now: Date) {
-      if (state.clients.length && !state.sample) await set('before-join', { date: dateOf(stamp(now)), state, photos: await this.photos() })
+      const book = clearSample(state)
+      if (book.clients.length) await this.addAside({ date: dateOf(stamp(now)), state: book, photos: await this.photos() })
       for (const d of await this.copies()) await set('copy:' + d, undefined)
       await set('undo', undefined)
     },

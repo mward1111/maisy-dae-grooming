@@ -1,6 +1,6 @@
 import { Component, render, type ComponentChildren } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
-import { sampleState } from '../logic/sample'
+import { realClients, sampleState } from '../logic/sample'
 import { Problem } from '../logic/state'
 import { dateOf, deviceZone, stamp } from '../logic/time'
 import { openStore, type Store } from '../store'
@@ -113,7 +113,7 @@ function Notices() {
 /** Syncs after each change, when the app comes back into view, and every 30 seconds while it's open. */
 function keepInStep(store: Store, sync: Sync) {
   let t: ReturnType<typeof setTimeout>
-  const copy = () => { if (store.state.ready && !store.state.sample) store.keepCopy(dateOf(stamp(new Date()))).catch(e => console.warn('copy', e)) }
+  const copy = () => { if (store.state.ready && realClients(store.state).length) store.keepCopy(dateOf(stamp(new Date()))).catch(e => console.warn('copy', e)) }
   store.checkCopies().then(copy)
   const { ready, sample, settings } = store.state
   if (ready && !sample && !settings.zone) store.update(s => { s.settings.zone ??= deviceZone() }).catch(e => console.warn('zone', e))

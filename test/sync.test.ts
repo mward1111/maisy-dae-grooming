@@ -9,6 +9,7 @@ import { open } from '../src/crypto'
 import { alertsFor } from '../src/logic/alerts'
 import { setStatus } from '../src/logic/booking'
 import { deleteClient, saveClient } from '../src/logic/state'
+import { sampleState } from '../src/logic/sample'
 import { openStore } from '../src/store'
 import { createSync } from '../src/sync'
 import { bookAt, seed } from './helpers'
@@ -16,7 +17,7 @@ import { bookAt, seed } from './helpers'
 const ORIGIN = 'https://mward1111.github.io', PIC = 'data:image/jpeg;base64,/9j/4AAQ', PASSWORD = 'three random words'
 const code = (await build({ entryPoints: ['server/worker.ts'], bundle: true, write: false, format: 'esm', external: ['cloudflare:workers'] })).outputFiles[0].text
 let mf: Miniflare, server: string, pushed: { url: string; headers: Headers; body: Buffer }[], pushStatus = 201
-beforeEach(async () => {
+async function start() {
   pushed = []; pushStatus = 201
   mf = new Miniflare({
     modules: true, script: code, compatibilityDate: '2026-08-01', bindings: { ORIGINS: ORIGIN, SETUP_HASH: createHash('sha256').update('DAISY1234567').digest('hex') },
@@ -24,7 +25,8 @@ beforeEach(async () => {
     outboundService: async (r: any) => { pushed.push({ url: r.url, headers: r.headers, body: Buffer.from(await r.arrayBuffer()) }); return new Response(null, { status: pushStatus }) },
   } as any)
   server = String(await mf.ready).replace(/\/$/, '')
-})
+}
+beforeEach(start)
 afterEach(() => mf.dispose())
 
 async function device(filled = false) {
@@ -147,7 +149,7 @@ test('what was on a device before joining is kept, but can never replace the sho
   await b.sync.join(PASSWORD, 'iPad')
   expect(names(b)).toEqual(['Dana', 'Sam'])
   expect(await b.store.copies()).toEqual([])
-  const before = (await b.store.get('before-join'))!
+  const [before] = await b.store.asides()
   expect(before.state.clients[0].firstName).toBe('Eve')
   expect(before.photos).toEqual({ mine: PIC })
 })
@@ -157,8 +159,58 @@ test('risky copies left by the earlier version are set aside once', async () => 
   await b.store.set('copy:2026-12-24', foreign); await b.store.set('copy:2026-12-25', structuredClone(b.store.state)); await b.store.set('copies-checked', undefined)
   await b.store.checkCopies()
   expect(await b.store.copies()).toEqual(['2026-12-25'])
-  expect((await b.store.get('before-join')).state.clients[0].firstName).toBe('Eve')
+  expect((await b.store.asides())[0].state.clients[0].firstName).toBe('Eve')
   expect(names(a)).toEqual(['Dana', 'Sam'])
+})
+test('a device that comes back to its shop brings its changes, whether it left or was signed out', async () => {
+  for (const how of ['left', 'signed out']) {
+    const { a, b } = await pair()
+    if (how === 'left') await b.sync.leave(); else { await a.sync.removeDevice((await a.sync.devices()).find(d => !d.me)!.id); await b.sync.run() }
+    await b.store.update(s => { bookAt(s, a.max.id, '2027-01-12 10:00'); s.pets.find(p => p.id === a.max.id)!.notes = 'Shy' })
+    await a.store.update(s => saveClient(s, eve)); await a.sync.run()
+    await b.sync.join(PASSWORD, 'iPad'); await a.sync.run()
+    for (const d of [a, b]) {
+      expect(names(d), how).toEqual(['Dana', 'Eve', 'Sam']); expect(d.store.state.appts, how).toHaveLength(1)
+      expect(d.store.state.pets.find(p => p.id === a.max.id)!.notes, how).toBe('Shy')
+    }
+    expect(await b.store.asides()).toEqual([]); await mf.dispose(); await start()
+  }
+})
+test('leaving, starting over, then coming back cannot wipe the shop', async () => {
+  const { a, b } = await pair()
+  await b.sync.leave(); const other = seed().s; other.clients = []; other.pets = []; saveClient(other, eve)
+  await b.store.restore({ state: other, photos: {} })
+  await b.sync.join(PASSWORD, 'iPad'); await a.sync.run()
+  expect(names(a)).toEqual(['Dana', 'Sam']); expect(names(b)).toEqual(['Dana', 'Sam'])
+  expect((await b.store.asides()).map(x => x.state.clients[0].firstName)).toEqual(['Eve'])
+})
+test('undoing a change whose reply was lost really undoes it', async () => {
+  const { a, b } = await pair(), real = globalThis.fetch
+  const lost = async (work: (s: any) => void) => { globalThis.fetch = async (...x) => { await real(...x); throw new TypeError('lost') }; await a.store.update(work); await a.sync.run(); globalThis.fetch = real }
+  await lost(s => { s.pets.find((p: any) => p.id === a.max.id).notes = 'Oops'; saveClient(s, eve) })
+  await a.store.update(s => { s.pets.find(p => p.id === a.max.id)!.notes = ''; deleteClient(s, s.clients.find(c => c.firstName === 'Eve')!.id) })
+  await a.sync.run(); await b.sync.run()
+  for (const d of [a, b]) { expect(names(d)).toEqual(['Dana', 'Sam']); expect(d.store.state.pets.find(p => p.id === a.max.id)!.notes).toBe('') }
+})
+test('a photo the server lost is sent again', async () => {
+  const { a, b } = await pair(), { token } = await a.store.get('conn')
+  await fetch(server + '/photo/p1', { method: 'DELETE', headers: { authorization: `Bearer ${token}` } })
+  const again = await createSync(a.store, server, { rounds: 1000, now: () => new Date() }); await again.run()
+  expect(await b.sync.photo('p1')).toBe(PIC)
+})
+test('joining after a cut-off setup keeps the services, even with no clients yet', async () => {
+  const a = await device(), real = globalThis.fetch
+  await a.store.update(s => { s.settings.shopName = 'Paws'; s.ready = true })
+  globalThis.fetch = async (u, i) => { const r = await real(u, i); if (String(u).endsWith('/setup')) throw new TypeError('cut'); return r }
+  await a.sync.setup('DAISY1234567', PASSWORD, 'Phone').catch(() => {}); globalThis.fetch = real
+  await a.sync.join(PASSWORD, 'Phone')
+  expect(a.store.state.services).toHaveLength(7); expect(a.store.state.settings.shopName).toBe('Paws')
+})
+test('joining from sample data keeps real clients aside, without the made-up ones', async () => {
+  const a = await device(true); await a.sync.setup('DAISY1234567', PASSWORD, 'Phone')
+  const b = await device(); await b.store.replace({ state: sampleState(new Date()), photos: {} }); await b.store.update(s => saveClient(s, eve))
+  await b.sync.join(PASSWORD, 'iPad')
+  expect(names(b)).toEqual(['Dana', 'Sam']); expect((await b.store.asides()).map(x => x.state.clients.map(c => c.firstName))).toEqual([['Eve']])
 })
 test('going back can be undone, and keeps photos that were changed since', async () => {
   const { a, b } = await pair()

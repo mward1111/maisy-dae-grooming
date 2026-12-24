@@ -1,4 +1,4 @@
-import { emptyState, newId, type Appt, type State, type Status } from './state'
+import { deleteClient, emptyState, newId, type Appt, type Client, type State, type Status } from './state'
 import { addDays, dateOf, stamp } from './time'
 
 /** A made-up shop, with 555-01xx numbers that belong to nobody. */
@@ -32,4 +32,14 @@ export function sampleState(now: Date): State {
     return { key: `${kind}:${a.id}:0`, kind, clientId: p.clientId, petId: p.id, apptId: a.id, body: 'Sample text', at: `${addDays(today, i ? -2 : -14)}T10:05`, outcome: 'sent' as const }
   }))
   return s
+}
+
+/** Phone numbers only the made-up clients have. */
+const isSample = (c: Client) => /^\+1555555010\d$/.test(c.phone)
+export const realClients = (s: State) => s.clients.filter(c => !s.sample || !isSample(c))
+/** The same book without the made-up clients. Anyone added since stays. */
+export function clearSample(s: State): State {
+  const out = structuredClone(s)
+  if (out.sample) for (const c of out.clients.filter(isSample)) deleteClient(out, c.id)
+  return Object.assign(out, { sample: false, ready: true })
 }

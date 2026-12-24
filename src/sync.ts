@@ -1,8 +1,9 @@
 import { fromPassword, open, randomB64, seal, sha256 } from './crypto'
 import { alertsFor } from './logic/alerts'
 import { calendarFeed } from './logic/feed'
-import { changes, mergeIn, type Incoming } from './logic/merge'
+import { changes, mergeIn, type Incoming, type Unanswered } from './logic/merge'
 import { emptyState, Problem, VERSION, type State } from './logic/state'
+import { clearSample } from './logic/sample'
 import { dateOf, deviceZone, stamp } from './logic/time'
 import { NO_SYNC, type Store } from './store'
 
@@ -11,6 +12,11 @@ export interface Device { id: string; name: string; joined: number; seen: number
 export type Status = { state: 'off' | 'syncing' | 'ok' | 'offline' | 'signed-out' | 'update'; at?: number }
 export type Sync = Awaited<ReturnType<typeof createSync>>
 
+const addUnanswered = (old: Unanswered, batch: { k: string; value: any }[]) => {
+  const out = { ...old }
+  for (const { k, value } of batch) out[k] = [...(out[k] ?? []), value].slice(-5)
+  return out
+}
 const urlKey = (key: string) => key.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 
 class Refused extends Error { constructor(public code: number, message: string) { super(message) } }
@@ -60,6 +66,9 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
         batch.push({ k, base, data, value: value && structuredClone(value) })
       }
       const send = batch.map(({ k, base, data }) => ({ k, base, data }))
+      // Until the answer comes, nobody knows if these arrived. Remembering them means undoing one still counts as a change.
+      const unanswered = (await store.get<Unanswered>('unanswered')) ?? {}
+      if (batch.length) await store.set('unanswered', addUnanswered(unanswered, batch))
       let r: any
       try { r = await call('/sync', 'POST', { version: VERSION, since: from, changes: send }, c) } catch (e) {
         // Too much for a slow connection: send less next time.
@@ -77,9 +86,10 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
       const accept = batch.filter(b => b.k in accepted)
       if (accept.length || incoming.length || r.next !== from) await store.merge((s, sync) => {
         for (const { k, value } of accept) if (value === null) delete sync.records[k]; else sync.records[k] = { rev: accepted[k], value }
-        mergeIn(s, sync.records, incoming.filter(x => accepted[x.k] !== x.rev), joining)
+        mergeIn(s, sync.records, incoming.filter(x => accepted[x.k] !== x.rev), joining, unanswered)
         sync.rev = r.next
       })
+      if (batch.length || Object.keys(unanswered).length) await store.set('unanswered', undefined)
       joining = false
       if (accept.length) stuck = 0
       if (!(await unsent()).length) return
@@ -87,26 +97,25 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
     throw new Error('Sync did not settle')
   }
 
-  let photosDone: State | null = null, onServer: Set<string> | null = null
-  /** Photos the server is known to have. Kept apart from the book, so a download doesn't rewrite everything. */
-  const known = async () => (onServer ??= new Set((await store.get<string[]>('photos-sent')) ?? (await store.getSync())?.photos ?? []))
-  const remember = () => store.set('photos-sent', [...onServer!])
+  let photosDone: State | null = null, onServer: Set<string> | null = null, usedBefore = new Set<string>()
   async function photos() {
     const c = conn!, s = store.state
     if (s === photosDone) return
-    const there = await known()
-    const used = new Set(store.state.pets.flatMap(p => p.photo ?? []))
+    const used = new Set(s.pets.flatMap(p => p.photo ?? []))
+    // Asks what the server has at each start, and when an older photo comes back into use, since another device may have cleared it.
+    if (!onServer || [...used].some(id => !usedBefore.has(id) && onServer!.has(id))) onServer = new Set<string>((await call('/photos', 'GET', undefined, c)).ids)
+    usedBefore = used
     for (const id of used) {
-      if (there.has(id)) continue
+      if (onServer.has(id)) continue
       const data = await store.photo(id)
       if (!data) continue
       await call(`/photo/${encodeURIComponent(id)}`, 'PUT', await seal(c.key, id, data), c)
-      there.add(id); await remember()
+      onServer.add(id)
     }
-    const gone = [...there].filter(id => !used.has(id)), keep = gone.length ? await store.photosInUse() : used
+    const gone = [...onServer].filter(id => !used.has(id)), keep = gone.length ? await store.photosInUse() : used
     for (const id of gone) if (!keep.has(id)) {
       await call(`/photo/${encodeURIComponent(id)}`, 'DELETE', undefined, c)
-      there.delete(id); await remember()
+      onServer.delete(id)
     }
     if (s === store.state) photosDone = s
   }
@@ -171,7 +180,12 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
   }
   /** At most four photo downloads at a time. */
   const fetching: Promise<unknown>[] = []
-  const connect = async (c: Conn) => { await store.clearSync(); await store.set('photos-sent', undefined); await store.set('calendar-id', undefined); onServer = null; await store.set('conn', c); conn = c; sentAlerts = ''; sentFeed = ''; sent = photosDone = alertsDone = feedDone = null }
+  /** Starts using a connection. What was synced before is kept only when returning to the same shop. */
+  const connect = async (c: Conn, returning = false) => {
+    if (!returning) { await store.clearSync(); await store.set('calendar-id', undefined); await store.set('unanswered', undefined) }
+    await store.set('left', undefined); await store.set('conn', c)
+    conn = c; onServer = null; sentAlerts = ''; sentFeed = ''; sent = photosDone = alertsDone = feedDone = null
+  }
   const checkPassword = (p: string) => { if (p.length < 10) throw new Problem('Use at least 10 characters. A few random words work well.') }
   const lockKey = async (key: string, password: string) => {
     const salt = randomB64(16), { auth, unlock } = await fromPassword(password, salt, opts.rounds)
@@ -183,6 +197,8 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
     get connected() { return !!conn },
     subscribe(f: () => void) { listeners.add(f); return () => { listeners.delete(f) } },
     run: () => run(),
+    /** Whether joining would merge this device's book into its old shop instead of replacing it. */
+    returning: async () => !!(conn ?? await store.get('left')) && !!(await store.getSync()),
 
     /** The first device: its book becomes the shop's. */
     setup: (code: string, password: string, name: string) => ask(async () => {
@@ -199,9 +215,15 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
       const { token, wrapped } = await call('/join', 'POST', { auth, name }, undefined)
       const key = await open(unlock, 'shop key', wrapped)
       const c = { server, token, key }
+      // Coming back to the same shop: this device's changes since then are merged in, like any others.
+      const last = conn ?? await store.get<Conn>('left')
+      if (last?.key === key && await store.getSync()) { await connect(c, true); await run(); return }
       // Setup was interrupted before anything was sent: this device carries on with its own book.
       const first = await call('/sync', 'POST', { version: VERSION, since: 0, changes: [] }, c)
-      if (!first.records.length && !store.state.sample && store.state.clients.length) { await connect(c); await run(); return }
+      if (!first.records.length) {
+        await store.update(s => { Object.assign(s, clearSample(s)) })
+        await connect(c); await run(); return
+      }
       await store.setAside(now())
       const blank = emptyState()
       await store.replace({ state: { ...blank, ready: true, services: [] }, photos: {} })
@@ -213,7 +235,8 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
     leave: () => ask(async () => {
       const mine = (await call('/devices').catch(() => null))?.devices.find((d: Device) => d.me)
       if (mine) await call(`/devices/${mine.id}`, 'DELETE').catch(() => {})
-      await store.set('conn', undefined); await store.clearSync()
+      // Remembered, so that coming back picks up where this device left off.
+      await store.set('left', conn); await store.set('conn', undefined)
       await store.set('push', undefined)
       conn = undefined; report({ state: 'off' })
     }),
@@ -230,7 +253,7 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
         try {
           const data = await open(c.key, id, await call(`/photo/${encodeURIComponent(id)}`, 'GET', undefined, c))
           await store.savePhoto(id, data)
-          ;(await known()).add(id)
+          onServer?.add(id); usedBefore.add(id)
           return data
         } catch { return undefined }
       })

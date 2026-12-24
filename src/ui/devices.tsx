@@ -3,6 +3,7 @@ import type { Device, Sync } from '../sync'
 import { dailyAlarm } from '../logic/ics'
 import { shortDate, stamp, timeLabel, validTime } from '../logic/time'
 import { Problem } from '../logic/state'
+import { realClients } from '../logic/sample'
 import type { Store } from '../store'
 import { attempt, Btn, Check, Confirm, Field, go, Page, Pick, say, useData, useStore, useSync } from './pieces'
 import { needsInstall, saveFile } from './settings'
@@ -17,12 +18,13 @@ const thisDevice = () => /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.
   : /Android/.test(navigator.userAgent) ? 'Android phone' : /Mac/.test(navigator.userAgent) ? 'Mac' : /Windows/.test(navigator.userAgent) ? 'Windows computer' : 'Computer'
 
 export function JoinForm() {
-  const sync = useSync(), store = useStore(), s = useData(), [f, set] = useState({ password: '', name: thisDevice(), show: false })
+  const sync = useSync(), store = useStore(), s = useData(), [f, set] = useState({ password: '', name: thisDevice(), show: false }), [back, setBack] = useState(false), mine = realClients(s).length
+  useEffect(() => { sync.returning().then(setBack) }, [])
   return <>
     <Field label="Shop password" type={f.show ? 'text' : 'password'} value={f.password} onText={v => set({ ...f, password: v })} />
     <Check label="Show password" checked={f.show} onCheck={v => set({ ...f, show: v })} />
     <Field label="Name for this device" value={f.name} onText={v => set({ ...f, name: v })} />
-    {s.clients.length > 0 && !s.sample && <p class="banner">This device's {s.clients.length === 1 ? 'client' : `${s.clients.length} clients`} will be replaced by your shop's. They're kept in Settings, Backup, where you can add them to the shop.</p>}
+    {back ? <p class="banner">If this is the shop this device was in before, changes made here since then are added to it.</p> : mine > 0 && <p class="banner">This device's {mine === 1 ? 'client' : `${mine} clients`} will be replaced by your shop's. They're kept in Settings, Backup, where you can add them to the shop.</p>}
     <Btn kind="main" class="wide" run={() => attempt(async () => { await sync.join(f.password, f.name); refreshPush(store, sync).catch(() => {}); say("Connected. This device has your shop's book."); go('/') })}>Join my shop</Btn>
   </>
 }

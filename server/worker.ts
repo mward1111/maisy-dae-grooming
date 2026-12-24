@@ -68,6 +68,7 @@ export class Shop extends DurableObject<Env> {
 
     switch (route) {
       case 'POST /sync': return this.sync(body)
+      case 'GET /photos': return json({ ids: this.sql.exec<{ id: string }>('select id from photos').toArray().map(p => p.id) })
       case 'PUT /photo':
         if (!text(id, 80) || !raw) return fail(400, 'bad request')
         this.sql.exec('insert into photos values (?, ?) on conflict (id) do nothing', id, raw)

@@ -61,13 +61,13 @@ test('clients from before joining can be added without touching the shop', () =>
   old.bella.photo = 'p9'
   bookAt(old.s, old.bella.id, '2027-01-12 10:00'); past(old.s, old.max.id, '2026-12-01 10:00', 60)
   const added = addFrom(s, old.s)
-  expect(added).toEqual({ clients: 1, pets: 2 })
+  expect(added).toEqual({ clients: 1, pets: 2, visits: 2 })
   expect(s.clients.map(c => c.firstName)).toEqual(['Dana', 'Sam', 'Eve'])
   const eve = s.clients[2], pets = s.pets.filter(p => p.clientId === eve.id)
   expect(pets.map(p => [p.name, p.photo])).toEqual([['Bella', 'p9'], ['Coco', undefined]])
-  expect(s.appts.map(a => a.petId)).toEqual([pets[0].id])
+  expect(s.appts.map(a => a.petId)).toEqual([pets[0].id, s.pets.find(p => p.name === 'Max')!.id])
   expect(new Set([...s.clients, ...s.pets].map(x => x.id)).size).toBe(s.clients.length + s.pets.length)
-  expect(addFrom(s, old.s)).toEqual({ clients: 0, pets: 0 })
+  expect(addFrom(s, old.s)).toEqual({ clients: 0, pets: 0, visits: 0 })
 })
 test('no "due for a groom" while the pet is here or was just groomed', () => {
   const { s, bella, max } = seed(), now = at('2027-01-12 15:00')

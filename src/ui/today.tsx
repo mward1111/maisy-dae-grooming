@@ -2,6 +2,7 @@ import { apptsOn, canChange, doubleBooked, setStatus, warnings } from '../logic/
 import type { Warning } from '../logic/booking'
 import { dollars, fullName, getClient, getPet, serviceNames, type Appt } from '../logic/state'
 import { logText, textLink, writeText } from '../logic/texts'
+import { realClients } from '../logic/sample'
 import { addDays, dateLabel, dateOf, daysBetween, lengthLabel, stamp, timeLabel, validDate, weekday } from '../logic/time'
 import { apptLink, attempt, Avatar, Btn, Empty, Page, Tag, TextAction, useData, useNow, useStore, useSync, useTexts, Warn } from './pieces'
 
@@ -69,6 +70,6 @@ export function NextStep({ a, now }: { a: Appt; now: Date }) {
 
 function BackupNudge({ now }: { now: Date }) {
   const s = useData(), sync = useSync(), last = s.settings.lastBackup
-  if (sync.connected || s.sample || !s.clients.length || (last && daysBetween(last, stamp(now)) < 7)) return null
+  if (sync.connected || !realClients(s).length || (last && daysBetween(last, stamp(now)) < 7)) return null
   return <a class="banner" href="#/settings/backup"><b>{last ? `Last backup: ${dateLabel(last)}` : 'No backup yet'}</b><span>Back up</span></a>
 }

@@ -7,6 +7,8 @@ import { fillWording, PLACEHOLDERS, saveWording } from '../logic/texts'
 import { dateLabel, dayName, dateOf, deviceZone, stamp, validTime } from '../logic/time'
 import { SIZE_LABEL } from './clients'
 import { Area, attempt, Btn, Check, Confirm, Field, go, KIND_LABEL, Page, Pick, say, useData, useStore, useSync } from './pieces'
+import { clearSample, realClients } from '../logic/sample'
+import type { Aside } from '../store'
 import { STATE_WORDS } from './devices'
 
 declare const BUILD: string
@@ -135,39 +137,42 @@ export function RestoreButton({ label = 'Restore from a backup' }) {
   const store = useStore(), sync = useSync(), [found, set] = useState<ReturnType<typeof readBackup> | null>(null)
   const pick = (file?: File) => file && attempt(async () => set(readBackup(await file.text())))
   if (found) return <div class="confirm"><p>This backup has {count(found.state.clients.length, 'client')} and {count(found.state.appts.length, 'visit')}. Restoring it replaces everything on {sync.connected ? 'all your devices' : 'this device'}.</p>
-    <div class="act"><Btn kind="danger" run={() => attempt(async () => { found.state.settings.calendar = store.state.settings.calendar; await store.replace(found); say('Backup restored'); go('/') })}>Replace with this backup</Btn><Btn onClick={() => set(null)}>Keep what I have</Btn></div></div>
+    <div class="act"><Btn kind="danger" run={() => attempt(async () => { found.state.settings.calendar = store.state.settings.calendar; await store.restore(found); say('Backup restored'); go('/') })}>Replace with this backup</Btn><Btn onClick={() => set(null)}>Keep what I have</Btn></div></div>
   return <label class="btn plain">{label}<input class="hidden" type="file" accept=".json,application/json" onChange={e => { pick(e.currentTarget.files?.[0]); e.currentTarget.value = '' }} /></label>
 }
 
 export function Backup() {
   const s = useData(), store = useStore(), sync = useSync(), [copies, setCopies] = useState<string[]>([]), [undo, setUndo] = useState(false)
-  const [before, setBefore] = useState<{ date: string; state: State; photos: Record<string, string> }>()
-  useEffect(() => { store.copies().then(setCopies); store.get('undo').then(u => setUndo(!!u)); store.get('before-join').then(setBefore) }, [])
-  const addBefore = () => attempt(async () => {
-    const book = upgrade(before!.state)
-    for (const [id, data] of Object.entries(before!.photos)) await store.savePhoto(id, data)
-    const n = await store.update(d => addFrom(d, book))
-    say(n.clients || n.pets ? `Added ${count(n.clients, 'client')} and ${count(n.pets, 'pet')}` : 'Your shop already has them all')
+  const [asides, setAsides] = useState<Aside[]>([]), [sizes, setSizes] = useState<Record<string, number>>({})
+  useEffect(() => { store.copies().then(async list => { setCopies(list); for (const d of list) { const n = (await store.get<State>('copy:' + d))?.clients.length ?? 0; setSizes(x => ({ ...x, [d]: n })) } }); store.get('undo').then(u => setUndo(!!u)); store.asides().then(setAsides) }, [])
+  const addAside = (a: Aside) => attempt(async () => {
+    for (const [id, data] of Object.entries(a.photos)) await store.savePhoto(id, data)
+    const n = await store.update(d => addFrom(d, upgrade(a.state)))
+    const what = [n.clients && count(n.clients, 'client'), n.pets && count(n.pets, 'pet'), n.visits && count(n.visits, 'visit')].filter(Boolean).join(', ')
+    say(what ? `Added ${what}` : 'Your shop already has them all')
   })
+  const removeAside = (i: number) => attempt(async () => { const list = (await store.asides()).filter((_, n) => n !== i); await store.saveAsides(list); setAsides(list) })
   const save = () => attempt(async () => {
-    for (const p of store.state.pets) if (p.photo) await sync.photo(p.photo)
+    let missing = 0
+    for (const p of store.state.pets) if (p.photo && !(await sync.photo(p.photo))) missing++
     const now = new Date(), text = makeBackup(store.state, await store.photos(), now)
     if (!(await saveFile(`maisy-dae-backup-${dateOf(stamp(now))}.json`, 'application/json', text))) return
-    await store.update(d => markBackedUp(d, now)); say('Check that the file saved')
+    await store.update(d => markBackedUp(d, now)); say(missing ? `Saved without ${count(missing, 'photo')} this device doesn't have. Connect to the internet and save again to include them.` : 'Check that the file saved', !!missing)
   })
   return <Page title="Backup" back="/settings" sub={s.settings.lastBackup ? `Last saved ${dateLabel(s.settings.lastBackup)}` : 'Not backed up yet'}>
     <p>{sync.connected ? "Your book is on every connected device and, locked, on your shop's server. A backup file protects you if something is deleted by mistake everywhere." : "Your clients and appointments exist only on this device. If it's lost, broken or has its browser data cleared, a backup is the only way to get them back."}</p>
     <p>Save the file somewhere else, such as iCloud Drive, Google Drive or an email to yourself. It holds client phone numbers, so keep it private.</p>
     <Btn kind="main" class="wide" run={save}>Save a backup</Btn>
     <hr /><RestoreButton />
-    {before && <><h2>This device's earlier book</h2>
-      <p>Before joining your shop on {dateLabel(before.date)}, this device had its own book with {count(before.state.clients.length, 'client')}. You can add any that your shop doesn't have. Nothing in your shop is changed or removed.</p>
-      <div class="act"><Btn run={addBefore}>Add them to my shop</Btn><Btn run={() => attempt(() => saveFile(`before-joining-${before.date}.json`, 'application/json', makeBackup(before.state, before.photos, new Date())))}>Save as a file</Btn></div></>}
-    {undo && <><h2>Undo going back</h2><p>Puts things back to how they were just before you last went back to an earlier day.</p>
+    {asides.map((a, i) => <section key={a.date + i}><h2>This device's earlier book</h2>
+      <p>Before joining your shop on {dateLabel(a.date)}, this device had its own book with {count(a.state.clients.length, 'client')} and {count(a.state.appts.length, 'visit')}. You can add any that your shop doesn't have. Nothing in your shop is changed or removed.</p>
+      <div class="act"><Btn run={() => addAside(a)}>Add them to my shop</Btn><Btn run={() => attempt(() => saveFile(`before-joining-${a.date}.json`, 'application/json', makeBackup(a.state, a.photos, new Date())))}>Save as a file</Btn></div>
+      <Confirm label="Remove it" question="Remove this earlier book from this device? Anything you haven't added or saved is lost." yes="Remove it" run={() => removeAside(i)} /></section>)}
+    {undo && <><h2>Undo going back</h2><p>Puts things back to how they were just before you last went back to an earlier day or restored a backup.</p>
       <Confirm label="Undo going back" question="Changes made since then are lost." yes="Undo" run={() => attempt(async () => { await store.undoRestore(); say('Undone'); go('/') })} /></>}
     {copies.length > 0 && <><h2>Automatic copies</h2>
       <p class="hint">The app keeps one copy a day on this device for the last five days it was opened, in case of a mistake or a bad update.</p>
-      {copies.map(d => <Confirm key={d} label={`Go back to ${dateLabel(d)}`} question={`Put ${sync.connected ? 'all your devices' : 'this device'} back to how things were on ${dateLabel(d)}? Changes since then are lost, but you can undo this afterwards.`} yes="Go back" run={() => attempt(async () => { await store.restoreCopy(d); say(`Back to ${dateLabel(d)}`); go('/') })} />)}</>}
+      {copies.map(d => <Confirm key={d} label={`Go back to ${dateLabel(d)}`} question={`Put ${sync.connected ? 'all your devices' : 'this device'} back to how things were on ${dateLabel(d)}? ${sizes[d] === undefined ? '' : `That copy has ${count(sizes[d], 'client')}; you have ${s.clients.length} now. `}Changes since then are lost, but you can undo this afterwards.`} yes="Go back" run={() => attempt(async () => { await store.restoreCopy(d); say(`Back to ${dateLabel(d)}`); go('/') })} />)}</>}
   </Page>
 }
 
@@ -178,6 +183,7 @@ export const startFresh = (store: ReturnType<typeof useStore>, keepSettings: boo
   await store.replace({ state: fresh, photos: {} }); go('/')
 })
 export const SampleBar = () => {
-  const store = useStore()
-  return <div class="sample"><Confirm label="Clear it" question="Remove the made-up clients and start with an empty book? Your settings and services stay." yes="Start fresh" run={() => startFresh(store, true)} /></div>
+  const store = useStore(), mine = realClients(useData()).length
+  return <div class="sample"><Confirm label="Clear it" question={`Remove the made-up clients? ${mine ? `The ${count(mine, 'client')} you added stay${mine === 1 ? 's' : ''}, and so do your` : 'Your'} settings and services${mine ? '.' : ' stay.'}`} yes="Clear sample data"
+    run={() => attempt(async () => { await store.update(s => { Object.assign(s, clearSample(s)) }); go('/') })} /></div>
 }
