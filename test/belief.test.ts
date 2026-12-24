@@ -25,7 +25,7 @@ class Client {
   read(s: State, body: string, now: string, about: number) {
     const times = timesIn(body)
     if (body.includes('cancelled')) {
-      for (const t of times) { const hit = [...this.expects].find(([, x]) => x === t); if (hit) this.expects.delete(hit[0]) }
+      for (const t of times) { for (const [id, x] of this.expects) if (x === t) this.expects.delete(id) }
     } else if (body.includes('visits at')) {
       for (const [id, x] of this.expects) if (x > now && !times.includes(x) && !s.appts.some(a => a.id === id && canMove(a))) this.odd.push('') // left out: must be cancelled explicitly
       this.odd = this.odd.filter(Boolean)
@@ -114,9 +114,11 @@ function play(seedNumber: number, devices: 1 | 2 | 3, passing: boolean, messy: b
   }
   both(); for (let k = 0; k < 2; k++) for (const d of books.keys()) { sendAll(d, true); both() }
   const N = stamp(now), state = books[0].state
-  const real = state.appts.filter(a => canMove(a) && a.start > N).map(a => `${id(a.id)}@${a.start}`).sort().join(), thinks = [...client.expects].filter(([, t]) => t > N).map(([i, t]) => `${id(i)}@${t}`).sort().join()
-  if (real === thinks && (devices > 1 || messy || !client.odd.length)) return null
-  return `#${seedNumber} ${trace.join('; ')} | book ${real || 'none'} | client ${thinks || 'none'} ${client.odd.join(' / ')}`
+  const real = state.appts.filter(a => canMove(a) && a.start > N).map(a => a.start), thinks = [...client.expects].filter(([, t]) => t > N).map(([, t]) => t)
+  // Clients think in times, not in which visit is which.
+  const [is, seems] = [real, thinks].map(l => [...new Set(l)].sort().join())
+  if (is === seems && (devices > 1 || messy || !client.odd.length)) return null
+  return `#${seedNumber} ${trace.join('; ')} | book ${is || 'none'} | client ${seems || 'none'} ${client.odd.join(' / ')}`
 }
 for (const devices of [1, 2, 3] as const) for (const passing of [false, true]) for (const messy of [false, true])
   test(`the client knows the truth: ${devices} device${devices > 1 ? 's' : ''}${passing ? ', time passing' : ''}${messy ? ', messy' : ''}`, { timeout: 100_000 }, () => {

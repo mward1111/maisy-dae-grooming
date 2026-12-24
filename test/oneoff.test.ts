@@ -80,3 +80,10 @@ test('small numbers from the first release do not make two visits look the same'
   const old = structuredClone(s); old.appts[0].start = '2027-01-20T14:00'
   expect(addFrom(s, old).visits).toBe(1)
 })
+test('a cancellation never names a time the pet is still booked for', () => {
+  const { s, bella, a } = booked(), b = bookAt(s, bella.id, '2027-01-14 10:00'); answer(s, 'sent')
+  setStatus(s, a.id, 'cancelled', NOW); move(s, b.id, to('2027-01-12', '14:00', false), NOW)
+  expect(show(s)).toEqual([])
+  move(s, b.id, to('2027-01-15', '10:00', false), NOW) // that time is free again, and Dana may still have it in mind
+  expect(list(s).map(t => t.body)).toEqual([expect.stringContaining('on Tue Jan 12 at 2:00 PM is cancelled')])
+})

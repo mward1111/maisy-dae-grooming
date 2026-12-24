@@ -44,11 +44,12 @@ export function writeText(s: State, kind: Kind, petId: number, a?: Appt, starts:
 }
 
 /** Looked up once per list, because a shop collects tens of thousands of texts. */
-interface Found { texts: Map<string, TextLog>; pets: Map<number, Pet>; series: Map<number, Appt[]>; heard: Map<number, Heard[]> }
+interface Found { texts: Map<string, TextLog>; pets: Map<number, Pet>; series: Map<number, Appt[]>; heard: Map<number, Heard[]>; /** Every time a pet is booked for. */ booked: Set<string> }
 function index(s: State): Found {
   const series = new Map<number, Appt[]>()
   for (const a of s.appts) if (a.series) { const l = series.get(a.series); if (l) l.push(a); else series.set(a.series, [a]) }
-  return { texts: new Map(s.texts.map(t => [t.key, t])), pets: new Map(s.pets.map(p => [p.id, p])), series, heard: heardAbout(s, new Map(s.appts.map(a => [a.id, a]))) }
+  const booked = new Set(s.appts.filter(canMove).map(a => `${a.petId}@${a.start}`))
+  return { booked, texts: new Map(s.texts.map(t => [t.key, t])), pets: new Map(s.pets.map(p => [p.id, p])), series, heard: heardAbout(s, new Map(s.appts.map(a => [a.id, a]))) }
 }
 
 type Facts = Record<string, Told>
@@ -83,14 +84,16 @@ function newsOf(f: Found, a: Appt, now: string): { on: Kind } | { off: string[];
     return { on: heard.some(h => h.v !== null && h.v !== a.start) ? 'moved' : 'booked' }
   }
   const off = (list: Heard[]) => {
-    const times = [...new Set(list.flatMap(h => (h.v === null ? [] : [h.v === OTHER ? a.start : h.v])))].filter(x => x > now).sort()
+    const times = [...new Set(list.flatMap(h => (h.v === null ? [] : [h.v === OTHER ? a.start : h.v])))]
+      // Another visit may have taken that time since; calling it off would only confuse.
+      .filter(x => x > now && !f.booked.has(`${a.petId}@${x}`)).sort()
     return times.length ? { off: times, unheard: false } : null
   }
   if (HERE.has(a.status)) return off(heard.filter(h => stray(h, a, now)))
   const missed = a.start <= now && (canMove(a) || a.status === 'no_show')
   if (!missed && !(a.status === 'cancelled' && (a.tell || firm.some(h => h.v === null)))) return null
   // Without any text they may still know, from the phone or the counter, so a cancellation is offered all the same.
-  if (!heard.length) return !missed && a.start > now ? { off: [a.start], unheard: true } : null
+  if (!heard.length) return !missed && a.start > now && !f.booked.has(`${a.petId}@${a.start}`) ? { off: [a.start], unheard: true } : null
   return off(heard)
 }
 
