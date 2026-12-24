@@ -81,7 +81,7 @@ for (const [name, viewport] of [['phone', { width: 360, height: 780 }], ['comput
   await see('Last saved Tue Jan 12')
   await visit('#/clients'); await p.locator('.item').click(); await tap('Delete client'); await check(); await tap('Delete everything'); await see('No clients yet')
   await visit('#/settings/backup'); writeFileSync(file + '.bad', '{"hello":1}'); await p.locator('input[type=file]').setInputFiles({ name: 'x.json', mimeType: 'application/json', buffer: readFileSync(file + '.bad') }); await see("isn't a backup")
-  await p.locator('input[type=file]').setInputFiles(file); await see('This backup has 1 clients and 2 visits'); await check(); await tap('Replace with this backup'); await see('Backup restored'); await p.locator('img.photo').waitFor()
+  await p.locator('input[type=file]').setInputFiles(file); await see('This backup has 1 client and 2 visits'); assert.equal(await p.locator('.toast.bad').count(), 0); await check(); await tap('Replace with this backup'); await see('Backup restored'); await p.locator('img.photo').waitFor()
 
   // Six weeks on: due back. Then a dead link, an inactive pet, and no internet
   await p.clock.setSystemTime(new Date('2027-02-20T09:00:00')); await visit('#/texts'); await p.reload(); await see('Hi Dana, Bella is due for a groom'); await check()

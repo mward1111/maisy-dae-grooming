@@ -28,10 +28,14 @@ export function useNow() {
 export const go = (path: string) => { location.hash = path }
 
 let showToast: (t: { text: string; bad: boolean } | null) => void = () => {}
+/** An error belongs to the page it happened on. */
+export const clearError = () => hideError()
+let hideError = () => {}
 export const say = (text: string, bad = false) => showToast({ text, bad })
 export function Toast() {
   const [t, set] = useState<{ text: string; bad: boolean } | null>(null)
   showToast = set
+  hideError = () => set(x => (x?.bad ? null : x))
   useEffect(() => {
     if (!t) return
     const x = setTimeout(() => set(null), t.bad ? 8000 : 4000)
@@ -43,6 +47,7 @@ export function Toast() {
 }
 /** Runs a change and shows anything that goes wrong. Resolves to true if it worked. */
 export async function attempt(work: () => Promise<unknown> | unknown): Promise<boolean> {
+  clearError()
   try { await work(); return true } catch (e) {
     if (!(e instanceof Problem)) console.error(e)
     say(e instanceof Problem ? e.message : "That didn't save. Check that the device has free space, then try again.", true)

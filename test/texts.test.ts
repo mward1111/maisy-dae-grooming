@@ -136,6 +136,13 @@ describe('due back', () => {
     expect(dueBack(s, now)[0]).toMatchObject({ lastTexted: '2027-02-16', text: null })
     expect(dueBack(s, at('2027-03-05 09:00')).find(d => d.pet.id === bella.id)!.text).not.toBeNull()
   })
+  test('skipping puts it off for two weeks', () => {
+    const { s, bella } = seed()
+    past(s, bella.id, '2026-11-01 10:00', 60)
+    logText(s, dueBack(s, NOW)[0].text!, 'skipped', NOW)
+    expect(dueBack(s, NOW)[0]).toMatchObject({ text: null, lastTexted: null, skippedOn: '2027-01-04' })
+    expect(dueBack(s, at('2027-01-18 10:00'))[0].text).not.toBeNull()
+  })
   test('left out of due-back texts', () => {
     const { s, bella, dana } = seed()
     past(s, bella.id, '2026-11-01 10:00', 60)

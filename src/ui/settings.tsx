@@ -80,7 +80,7 @@ export function ServiceForm({ id }: { id?: number }) {
   })
   return <Page title={x ? x.name : 'New service'} back="/settings/services">
     <Field label="Service name" value={f.name} onText={v => set({ ...f, name: v })} />
-    {SIZES.map(z => <fieldset key={z}><legend>{SIZE_LABEL[z]} dog</legend><div class="pair">
+    {SIZES.map(z => <fieldset key={z}><legend>{SIZE_LABEL[z]}</legend><div class="pair">
       <Field label="Price ($)" inputMode="decimal" value={f.sizes[z].price} onText={v => size(z, { price: v })} />
       <Field label="Minutes" type="number" inputMode="numeric" min="5" max="600" step="5" value={f.sizes[z].minutes} onText={v => size(z, { minutes: v })} /></div></fieldset>)}
     <Field label="Extra minutes for long, curly or double coats" type="number" inputMode="numeric" min="0" max="600" step="5" value={f.coatExtra} onText={v => set({ ...f, coatExtra: v })} />
@@ -115,10 +115,11 @@ export function Alarm() {
   </Page>
 }
 
+const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`
 export function RestoreButton({ label = 'Restore from a backup' }) {
   const store = useStore(), [found, set] = useState<ReturnType<typeof readBackup> | null>(null)
   const pick = (file?: File) => file && attempt(async () => set(readBackup(await file.text())))
-  if (found) return <div class="confirm"><p>This backup has {found.state.clients.length} clients and {found.state.appts.length} visits. Restoring it replaces everything on this device now.</p>
+  if (found) return <div class="confirm"><p>This backup has {count(found.state.clients.length, 'client')} and {count(found.state.appts.length, 'visit')}. Restoring it replaces everything on this device now.</p>
     <div class="act"><Btn kind="danger" run={() => attempt(async () => { await store.replace(found); say('Backup restored'); go('/') })}>Replace with this backup</Btn><Btn onClick={() => set(null)}>Keep what I have</Btn></div></div>
   return <label class="btn plain">{label}<input class="hidden" type="file" accept=".json,application/json" onChange={e => { pick(e.currentTarget.files?.[0]); e.currentTarget.value = '' }} /></label>
 }
@@ -141,7 +142,7 @@ export function Backup() {
 export const startFresh = (store: ReturnType<typeof useStore>, keepSettings: boolean) => attempt(async () => {
   const fresh = emptyState()
   fresh.ready = true
-  if (keepSettings) Object.assign(fresh, { settings: store.state.settings, services: store.state.services })
+  if (keepSettings) Object.assign(fresh, { settings: { ...store.state.settings, lastBackup: null }, services: store.state.services })
   await store.replace({ state: fresh, photos: {} }); go('/')
 })
 export const SampleBar = () => {

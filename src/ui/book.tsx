@@ -58,10 +58,10 @@ export function Book({ q }: { q: URLSearchParams }) {
       {s.services.filter(x => x.active).map(x => <label class="chip" key={x.id}><input type="checkbox" checked={f.ids.includes(x.id)} onChange={() => toggle(x.id)} /><span>{x.name}</span></label>)}
     </div></fieldset>
     <div class="pair">
-      <Field label="Minutes" type="number" inputMode="numeric" min="5" max="600" step="5" value={f.minutes} onText={v => set({ ...f, minutes: v })} />
-      <Field label="Price ($)" inputMode="decimal" value={f.price} onText={v => set({ ...f, price: v })} />
+      <Field label="Minutes" type="number" inputMode="numeric" min="5" max="600" step="5" value={f.minutes} onText={v => set({ ...f, minutes: v, from: null })} />
+      <Field label="Price ($)" inputMode="decimal" value={f.price} onText={v => set({ ...f, price: v, from: null })} />
     </div>
-    {f.from && <p class="hint">{FROM[f.from]} {f.from === 'preset' ? `a ${pet.size === 'xlarge' ? 'extra large' : pet.size} dog` : pet.name}. Change it for this visit if you need to.</p>}
+    {f.from && <p class="hint">{FROM[f.from]} {f.from === 'preset' ? `${pet.size === 'xlarge' ? 'extra large' : pet.size} pets` : pet.name}. Change it for this visit if you need to.</p>}
     <Check label={`Save these as ${pet.name}'s usual`} checked={f.saveUsual} onCheck={v => set({ ...f, saveUsual: v })} />
 
     <Field label="Day" type="date" min={today} value={f.date} onText={v => set({ ...f, date: v })} />

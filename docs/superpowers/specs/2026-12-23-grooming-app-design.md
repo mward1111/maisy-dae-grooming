@@ -8,6 +8,7 @@ A scheduling app for one grooming shop, running on one device with no monthly co
 
 ## Decided
 
+- The name is Maisy Dae Grooming. The icon is the shop's photo of Maisy, and the app's aqua and tan come from it.
 - One shop, one device. The client list is stored on that device and never leaves it, except in backups you save.
 - No Twilio. Texts open in the device's own messages app with number and wording filled in. Replies arrive there like any other text.
 - Services, prices and times come preset and are adjustable for the shop, for one pet, and for one booking.

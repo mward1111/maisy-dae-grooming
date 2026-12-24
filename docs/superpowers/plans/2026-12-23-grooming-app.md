@@ -29,20 +29,20 @@
 5. Names containing `<`, quotes, `&` or `$&`: shown and texted exactly.
 
 ### Task 1: Rules (`src/logic/*`, `test/logic.test.ts`)
-- [ ] Failing tests for dates, phones, suggested length and price, double-booking, open times, status steps, warnings, inactive pets
-- [ ] Implement `time.ts`, `state.ts`, `booking.ts`; tests pass; commit
+- [x] Failing tests for dates, phones, suggested length and price, double-booking, open times, status steps, warnings, inactive pets
+- [x] Implement `time.ts`, `state.ts`, `booking.ts`; tests pass; commit
 
 ### Task 2: Texts, due back, calendar alarm (`texts.ts`, `ics.ts`, `test/texts.test.ts`)
-- [ ] Failing tests for each kind's timing, one text per appointment, wording, sent/skip, links, due list
-- [ ] Implement; tests pass; commit
+- [x] Failing tests for each kind's timing, one text per appointment, wording, sent/skip, links, due list
+- [x] Implement; tests pass; commit
 
 ### Task 3: Storage and backup (`store.ts`, `backup.ts`, `test/store.test.ts`)
-- [ ] Failing tests for overlapping saves, failed change keeps data, backup round trip with photo, bad files refused
-- [ ] Implement; tests pass; commit
+- [x] Failing tests for overlapping saves, failed change keeps data, backup round trip with photo, bad files refused
+- [x] Implement; tests pass; commit
 
 ### Task 4: Screens (`src/ui/*`, `src/app.css`, `build.mjs`)
-- [ ] Build all screens from shared pieces in `ui/pieces.tsx`; commit
+- [x] Build all screens from shared pieces in `ui/pieces.tsx`; commit
 
 ### Task 5: Browser walk-through (`test/walkthrough.mjs`)
-- [ ] Scripted run at 390px and 1280px: set up, add client, book, clash, text, confirm, check in, ready, picked up, reload, back up, restore, offline. No console errors or sideways scrolling
-- [ ] README, review against Review Focus, commit
+- [x] Scripted run at 390px and 1280px: set up, add client, book, clash, text, confirm, check in, ready, picked up, reload, back up, restore, offline. No console errors or sideways scrolling
+- [x] README, review against Review Focus, commit

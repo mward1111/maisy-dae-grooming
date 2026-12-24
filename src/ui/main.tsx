@@ -7,7 +7,7 @@ import { openStore } from '../store'
 import { ApptPage } from './appt'
 import { Book } from './book'
 import { ClientForm, ClientPage, Clients, PetForm, PetPage } from './clients'
-import { attempt, Btn, Page, StoreContext, Toast, useData, useNow, useStore } from './pieces'
+import { attempt, Btn, clearError, Page, StoreContext, Toast, useData, useNow, useStore } from './pieces'
 import { Alarm, Backup, needsInstall, RestoreButton, SampleBar, ServiceForm, Services, Settings, Shop, startFresh, Wording } from './settings'
 import { Texts } from './texts'
 import { Today } from './today'
@@ -60,7 +60,7 @@ const MENU = [['Today', '', ['', 'day', 'book', 'appt']], ['Week', 'week', ['wee
 
 function App() {
   const s = useData(), now = useNow(), [hash, set] = useState(location.hash)
-  useEffect(() => { const f = () => { set(location.hash); scrollTo(0, 0) }; addEventListener('hashchange', f); return () => removeEventListener('hashchange', f) }, [])
+  useEffect(() => { const f = () => { set(location.hash); scrollTo(0, 0); clearError() }; addEventListener('hashchange', f); return () => removeEventListener('hashchange', f) }, [])
   const waiting = s.ready ? textsToSend(s, now).length : 0
   useEffect(() => { (waiting ? navigator.setAppBadge?.(waiting) : navigator.clearAppBadge?.())?.catch(() => {}) }, [waiting])
   if (!s.ready) return <><Welcome /><Toast /></>

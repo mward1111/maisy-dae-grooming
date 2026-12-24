@@ -84,7 +84,7 @@ export function saveWording(s: State, kind: Kind, body: string) {
   s.settings.wording[kind] = body.trim()
 }
 
-export interface Due { pet: Pet; client: Client; lastVisit: string; dueOn: string; lastTexted: string | null; text: TextItem | null }
+export interface Due { pet: Pet; client: Client; lastVisit: string; dueOn: string; lastTexted: string | null; skippedOn: string | null; text: TextItem | null }
 export function dueBack(s: State, nowDate: Date): Due[] {
   const now = stamp(nowDate), today = dateOf(now), out: Due[] = []
   for (const pet of s.pets) {
@@ -96,12 +96,13 @@ export function dueBack(s: State, nowDate: Date): Due[] {
     const dueOn = addDays(lastVisit, pet.rebookWeeks * 7)
     if (dueOn > addDays(today, 7)) continue
     const texts = s.texts.filter(t => t.kind === 'rebook' && t.petId === pet.id && dateOf(t.at) > lastVisit)
-    const sent = texts.filter(t => t.outcome === 'sent').map(t => dateOf(t.at)).sort().at(-1) ?? null
+    const last = (o: Outcome) => texts.filter(t => t.outcome === o).map(t => dateOf(t.at)).sort().at(-1) ?? null
+    const sent = last('sent'), skipped = last('skipped')
     const client = getClient(s, pet.clientId)
-    const recent = sent !== null && daysBetween(sent, today) < 14
+    const recent = [sent, skipped].some(d => d !== null && daysBetween(d, today) < 14)
     const open = texts.find(t => t.outcome === 'opened')
     out.push({
-      pet, client, lastVisit, dueOn, lastTexted: sent,
+      pet, client, lastVisit, dueOn, lastTexted: sent, skippedOn: skipped,
       text: recent || client.noPromos ? null : item(s, 'rebook', open?.key ?? `rebook:${pet.id}:${today}`, pet.id),
     })
   }
