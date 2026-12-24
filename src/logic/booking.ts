@@ -34,7 +34,9 @@ export function suggest(s: State, petId: number, serviceIds: number[]) {
 /** Why this time can't be used, or null. */
 function clash(s: State, petId: number, start: string, minutes: number, ignoreId?: number): string | null {
   const end = addMinutes(start, minutes)
-  const others = s.appts.filter(a => a.id !== ignoreId && a.status !== 'cancelled' && a.start < end && endOf(a) > start)
+  // Comparing text is quick and rules out nearly everything; no visit is longer than a day.
+  const from = addMinutes(start, -1440)
+  const others = s.appts.filter(a => a.start < end && a.start > from && a.id !== ignoreId && a.status !== 'cancelled' && endOf(a) > start)
   if (others.some(a => a.petId === petId)) return `${getPet(s, petId).name} already has an appointment then.`
   // The busiest moment is always when some appointment starts.
   const moments = [start, ...others.map(a => a.start).filter(t => t > start)]
@@ -96,9 +98,10 @@ export function setStatus(s: State, id: number, to: Status, _now: Date, tell = t
 export function openTimes(s: State, i: { petId: number; date: string; minutes: number; ignoreId?: number }, now: Date): string[] {
   const { openTime, closeTime, closedDays } = s.settings
   if (!validDate(i.date) || !(i.minutes >= 5) || closedDays.includes(weekday(i.date))) return []
-  const out: string[] = [], close = `${i.date}T${closeTime}`
+  const out: string[] = [], close = `${i.date}T${closeTime}`, from = addDays(i.date, -1), to = addDays(i.date, 2)
+  const near = { ...s, appts: s.appts.filter(a => a.start >= from && a.start < to) }
   for (let t = `${i.date}T${openTime}`; addMinutes(t, i.minutes) <= close; t = addMinutes(t, 30))
-    if (t >= stamp(now) && !clash(s, i.petId, t, i.minutes, i.ignoreId)) out.push(timeOf(t))
+    if (t >= stamp(now) && !clash(near, i.petId, t, i.minutes, i.ignoreId)) out.push(timeOf(t))
   return out
 }
 

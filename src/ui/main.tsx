@@ -2,14 +2,13 @@ import { Component, render, type ComponentChildren } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import { sampleState } from '../logic/sample'
 import { Problem } from '../logic/state'
-import { textsToSend } from '../logic/texts'
 import { dateOf, stamp } from '../logic/time'
 import { openStore, type Store } from '../store'
 import { createSync, type Sync } from '../sync'
 import { ApptPage } from './appt'
 import { Book } from './book'
 import { ClientForm, ClientPage, Clients, PetForm, PetPage } from './clients'
-import { attempt, Btn, clearError, Page, StoreContext, SyncContext, Toast, useData, useNow, useStore, useSync } from './pieces'
+import { attempt, Btn, clearError, Page, StoreContext, SyncContext, Toast, useData, useNow, useStore, useSync, useTexts } from './pieces'
 import { Backup, needsInstall, RestoreButton, SampleBar, ServiceForm, Services, Settings, Shop, startFresh, Tax, Wording } from './settings'
 import { Texts } from './texts'
 import { Today } from './today'
@@ -71,7 +70,7 @@ function App() {
     // The page may have changed between the first drawing and now.
     if (location.hash !== hash) f()
     return () => removeEventListener('hashchange', f) }, [])
-  const waiting = s.ready ? textsToSend(s, now).length : 0
+  const texts = useTexts(now), waiting = s.ready ? texts.length : 0
   useEffect(() => { (waiting ? navigator.setAppBadge?.(waiting) : navigator.clearAppBadge?.())?.catch(() => {}) }, [waiting])
   if (!s.ready) return <><Welcome /><Toast /></>
   const [p, query] = hash.replace(/^#\/?/, '').split('?'), path = p.split('/').filter(Boolean)

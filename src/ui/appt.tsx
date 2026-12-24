@@ -1,9 +1,8 @@
 import { useState } from 'preact/hooks'
 import { canChange, canMove, doubleBooked, endOf, move, openTimes, setStatus, taxFor, warnings } from '../logic/booking'
 import { dollars, formatPhone, fullName, getAppt, getClient, getPet, parseDollars, Problem, serviceNames, type Appt } from '../logic/state'
-import { textsToSend } from '../logic/texts'
 import { addDays, dateLabel, dateOf, lengthLabel, stamp, timeLabel, timeOf } from '../logic/time'
-import { Area, attempt, Avatar, Btn, Check, Confirm, Field, KIND_LABEL, Page, say, Tag, TextAction, useData, useNow, useStore, Warn } from './pieces'
+import { Area, attempt, Avatar, Btn, Check, Confirm, Field, KIND_LABEL, Page, say, Tag, TextAction, useData, useNow, useStore, useTexts, Warn } from './pieces'
 import { clashWarning, NextStep } from './today'
 
 const BACK: Partial<Record<Appt['status'], [Appt['status'], string]>> = {
@@ -12,9 +11,9 @@ const BACK: Partial<Record<Appt['status'], [Appt['status'], string]>> = {
 }
 
 export function ApptPage({ id }: { id: number }) {
-  const s = useData(), store = useStore(), now = useNow()
+  const s = useData(), store = useStore(), now = useNow(), texts = useTexts(now)
   const a = getAppt(s, id), pet = getPet(s, a.petId), client = getClient(s, pet.clientId)
-  const text = a.status === 'ready' ? undefined : textsToSend(s, now).find(t => t.appt?.id === a.id)
+  const text = a.status === 'ready' ? undefined : texts.find(t => t.appt?.id === a.id)
   const set = (to: Appt['status'], tell = true) => attempt(() => store.update(d => setStatus(d, a.id, to, new Date(), tell)))
   const [tell, setTell] = useState(true), back = BACK[a.status]
   return <Page title={pet.name} back={`/day/${dateOf(a.start)}`} sub={`${dateLabel(a.start)}, ${timeLabel(a.start)} to ${timeLabel(endOf(a))}`} action={<Tag status={a.status} />}>

@@ -4,7 +4,7 @@ import type { Store } from '../store'
 import type { Sync } from '../sync'
 import { Problem, type Appt, type Pet, type State, type Status } from '../logic/state'
 import type { Warning } from '../logic/booking'
-import { forgetText, KIND_LABEL, logText, textLink, type TextItem } from '../logic/texts'
+import { forgetText, KIND_LABEL, logText, textLink, textsToSend, type TextItem } from '../logic/texts'
 
 export const StoreContext = createContext<Store>(null!)
 export const useStore = () => useContext(StoreContext)
@@ -30,6 +30,14 @@ export function useNow() {
     return () => { clearInterval(t); document.removeEventListener('visibilitychange', tick) }
   }, [])
   return now
+}
+
+let lastTexts: { s: State; minute: number; list: TextItem[] } | null = null
+/** Several parts of a screen need this list; it's worked out once per change, or per minute. */
+export function useTexts(now: Date): TextItem[] {
+  const s = useData(), minute = Math.floor(+now / 60_000)
+  if (lastTexts?.s !== s || lastTexts.minute !== minute) lastTexts = { s, minute, list: textsToSend(s, now) }
+  return lastTexts.list
 }
 
 export const go = (path: string) => { location.hash = path }
@@ -167,6 +175,13 @@ export function TextAction({ item }: { item: TextItem }) {
     <Btn run={copy}>Copy</Btn>
     <Btn run={() => log('skipped')}>Skip</Btn>
   </div>
+}
+
+/** Long lists are drawn in batches, so they open quickly. Changing `reset` starts over. */
+export function useBatch<T>(list: T[], size: number, reset?: unknown): [T[], ComponentChildren] {
+  const [n, set] = useState(size)
+  useEffect(() => set(size), [reset])
+  return [list.slice(0, n), list.length > n && <Btn class="wide" onClick={() => set(n + size)}>Show more ({list.length - n} left)</Btn>]
 }
 
 /** An action that asks first, in place. */

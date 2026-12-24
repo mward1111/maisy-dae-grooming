@@ -7,7 +7,7 @@ import { isPushService, newVapid, send, type Subscription, type Vapid } from './
  */
 interface Env { SHOP: DurableObjectNamespace<Shop>; ORIGINS: string; SETUP_HASH: string }
 
-const MAX_BODY = 1_900_000, PAGE = 400, PAGE_BYTES = 900_000, MAX_DEVICES = 20
+const MAX_BODY = 1_900_000, PAGE = 2000, PAGE_BYTES = 900_000, MAX_DEVICES = 20
 const json = (body: unknown, status = 200) => Response.json(body, { status })
 const fail = (status: number, error: string) => json({ error }, status)
 const hash = async (s: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map(b => b.toString(16).padStart(2, '0')).join('')

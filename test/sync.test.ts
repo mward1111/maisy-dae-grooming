@@ -85,6 +85,18 @@ test('a big book arrives complete', async () => {
   await a.sync.run(); await b.sync.run()
   expect(b.store.state.clients).toHaveLength(1502)
 }, 30_000)
+test('a very big first sync finishes, and an idle one is cheap', async () => {
+  const a = await device(true)
+  await a.store.update(s => { for (let i = 0; i < 9000; i++) s.texts.push({ key: `booked:${i}:0`, kind: 'booked', clientId: a.dana.id, petId: a.bella.id, body: 'Hi', at: '2026-01-01T10:00', outcome: 'sent' }) })
+  await a.sync.setup('DAISY1234567', PASSWORD, 'Phone')
+  expect(a.sync.status.state).toBe('ok')
+  const b = await device(); await b.sync.join(PASSWORD, 'iPad')
+  expect(b.store.state.texts).toHaveLength(9000)
+  let calls = 0; const real = globalThis.fetch
+  globalThis.fetch = (u, i) => { calls++; return real(u, i) }
+  await a.sync.run(); globalThis.fetch = real
+  expect(calls).toBe(1)
+}, 40_000)
 test('the server never sees a name, number or the password', async () => {
   const bodies: string[] = [], real = globalThis.fetch
   globalThis.fetch = (u, i) => { bodies.push(String(u) + String(i?.body ?? '')); return real(u, i) }

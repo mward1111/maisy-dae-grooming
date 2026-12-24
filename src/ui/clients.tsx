@@ -2,18 +2,19 @@ import { useState } from 'preact/hooks'
 import { deactivatePet, warnings } from '../logic/booking'
 import { COATS, deleteClient, dollars, formatPhone, fullName, getClient, getPet, saveClient, savePet, searchClients, serviceNames, SIZES, Problem, type Coat, type Size } from '../logic/state'
 import { dateLabel, dateOf, lengthLabel, shortDate, stamp, timeLabel, validDate } from '../logic/time'
-import { apptLink, Area, attempt, Avatar, Btn, Check, Confirm, Empty, Field, go, Page, Pick, say, STATUS, useData, useNow, useStore, Warn } from './pieces'
+import { apptLink, Area, attempt, Avatar, Btn, Check, Confirm, Empty, Field, go, Page, Pick, say, STATUS, useBatch, useData, useNow, useStore, Warn } from './pieces'
 
 export const SIZE_LABEL: Record<Size, string> = { small: 'Small', medium: 'Medium', large: 'Large', xlarge: 'Extra large' }
 const COAT_LABEL: Record<Coat, string> = { short: 'Short', long: 'Long', curly: 'Curly', double: 'Double' }
 
 export function Clients() {
-  const s = useData(), [q, setQ] = useState(''), list = searchClients(s, q)
+  const s = useData(), [q, setQ] = useState(''), list = searchClients(s, q), [shown, more] = useBatch(list, 60, q)
   return <Page title="Clients" sub={`${s.clients.length} ${s.clients.length === 1 ? 'client' : 'clients'}`} action={<a class="btn main" href="#/client/new">Add client</a>}>
     <Field label="Find a client" type="search" placeholder="Client, pet or phone" value={q} onText={setQ} />
     {!list.length && <Empty title={q ? `No match for “${q}”` : 'No clients yet'}><p>{q ? 'Check the spelling, or search by phone.' : 'Add your first client and their pet to start booking.'}</p></Empty>}
-    <ul class="list">{list.map(c => { const pets = s.pets.filter(p => p.clientId === c.id)
+    <ul class="list">{shown.map(c => { const pets = s.pets.filter(p => p.clientId === c.id)
       return <li key={c.id}><a class="item" href={`#/client/${c.id}`}>{pets[0] && <Avatar pet={pets[0]} />}<span><b>{fullName(c)}</b><span>{pets.map(p => p.name).join(', ') || 'No pets yet'}</span></span></a></li> })}</ul>
+    {more}
   </Page>
 }
 

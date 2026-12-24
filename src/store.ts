@@ -10,6 +10,7 @@ const SAFE = { durability: 'strict' } as const
 const KEEP_COPIES = 5
 
 export interface SyncState { rev: number; k: string; records: Base; photos: string[] }
+export const NO_SYNC = (): SyncState => ({ rev: 0, k: '', records: {}, photos: [] })
 export type Store = Awaited<ReturnType<typeof openStore>>
 
 /**
@@ -17,23 +18,36 @@ export type Store = Awaited<ReturnType<typeof openStore>>
  * Keep the database's name and version: changing either would hide people's data.
  */
 export async function openStore() {
-  const req = indexedDB.open('maisy-dae-grooming', 1)
-  req.onupgradeneeded = () => { req.result.createObjectStore('data'); req.result.createObjectStore('photos') }
-  const db = await done(req)
+  const connect = async () => {
+    const req = indexedDB.open('maisy-dae-grooming', 1)
+    req.onupgradeneeded = () => { req.result.createObjectStore('data'); req.result.createObjectStore('photos') }
+    return done(req)
+  }
+  let db = await connect()
+  /** iPhones can cut the storage connection while the app is in the background. Reconnect and try once more. */
+  const run = async <T>(work: () => Promise<T>): Promise<T> => {
+    try { return await work() } catch (e) {
+      const cut = e instanceof DOMException && (e.name === 'InvalidStateError' || e.name === 'UnknownError')
+      if (!cut) throw e
+      try { db.close() } catch { /* already closed */ }
+      db = await connect()
+      return work()
+    }
+  }
   const listeners = new Set<() => void>()
   const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('maisy-dae-grooming')
   ;(channel as any)?.unref?.()
 
-  const get = async <T = any>(key: string): Promise<T | undefined> => done(db.transaction('data').objectStore('data').get(key))
-  const set = async (key: string, value: unknown) => {
+  const get = <T = any>(key: string): Promise<T | undefined> => run(() => done(db.transaction('data').objectStore('data').get(key)))
+  const set = (key: string, value: unknown) => run(async () => {
     const tx = db.transaction('data', 'readwrite', SAFE), end = finished(tx)
     value === undefined ? tx.objectStore('data').delete(key) : tx.objectStore('data').put(value, key)
     await end
-  }
+  })
   const read = async () => { const raw = await get('state'); return raw ? upgrade(raw) : emptyState() }
 
-  let state = await read()
   const saved = await get('state')
+  let state = saved ? upgrade(saved) : emptyState()
   if (saved && saved.version < VERSION) {
     // Keep the old data untouched beside the converted data.
     const tx = db.transaction('data', 'readwrite', SAFE), end = finished(tx), data = tx.objectStore('data')
@@ -44,13 +58,27 @@ export async function openStore() {
   const show = (next: State) => { state = next; listeners.forEach(f => f()) }
   if (channel) channel.onmessage = async () => show(await read())
 
+  // The record of what was synced is as big as the book, so it's kept in memory. The mark shows if another tab changed it.
+  let known: { mark: string; sync: SyncState } | null = null
+
   return {
     get state() { return state },
     subscribe(f: () => void) { listeners.add(f); return () => { listeners.delete(f) } },
     get, set,
+    /** For tests: what a phone does to an app in the background. */
+    dropConnection: () => db.close(),
+
+    async getSync(): Promise<SyncState | undefined> {
+      const mark = await get<string>('sync-mark')
+      if (mark && known?.mark === mark) return known.sync
+      const sync = await get<SyncState>('sync')
+      known = sync && mark ? { mark, sync } : null
+      return sync
+    },
+    async clearSync() { known = null; await set('sync', undefined); await set('sync-mark', undefined) },
 
     /** Reads, changes and saves in one transaction. If `change` throws, nothing is saved. */
-    async update<T>(change: (s: State) => T, photo?: { id: string; data: string; drop?: string }): Promise<T> {
+    update: <T>(change: (s: State) => T, photo?: { id: string; data: string; drop?: string }): Promise<T> => run(async () => {
       const tx = db.transaction(['data', 'photos'], 'readwrite', SAFE)
       const end = finished(tx)
       end.catch(() => {})
@@ -70,22 +98,26 @@ export async function openStore() {
       show(draft)
       channel?.postMessage(1)
       return result
-    },
+    }),
 
     /** Like `update`, for changes from other devices: the data and the record of what was synced are saved together. */
-    async merge(change: (s: State, sync: SyncState) => void) {
+    merge: (change: (s: State, sync: SyncState) => void) => run(async () => {
       const tx = db.transaction('data', 'readwrite', SAFE), end = finished(tx), data = tx.objectStore('data')
       end.catch(() => {})
-      const [raw, rawSync] = await Promise.all([done(data.get('state')), done(data.get('sync'))])
-      const draft = raw ? upgrade(raw) : emptyState(), sync: SyncState = rawSync ?? { rev: 0, k: '', records: {}, photos: [] }
+      const [raw, was] = await Promise.all([done(data.get('state')), done(data.get('sync-mark'))])
+      const draft = raw ? upgrade(raw) : emptyState(), sync: SyncState = was && known?.mark === was ? known!.sync : (await done(data.get('sync'))) ?? NO_SYNC()
+      // Being changed: worth nothing unless this is saved.
+      known = null
       try { change(draft, sync) } catch (e) { tx.abort(); throw e }
-      data.put(draft, 'state'); data.put(sync, 'sync')
+      const mark = crypto.randomUUID()
+      data.put(draft, 'state'); data.put(sync, 'sync'); data.put(mark, 'sync-mark')
       await end
+      known = { mark, sync }
       show(draft)
       channel?.postMessage(1)
-    },
+    }),
 
-    async replace(snap: Snapshot) {
+    replace: (snap: Snapshot) => run(async () => {
       const tx = db.transaction(['data', 'photos'], 'readwrite', SAFE), end = finished(tx)
       const photos = tx.objectStore('photos')
       photos.clear()
@@ -94,7 +126,7 @@ export async function openStore() {
       await end
       show(await read())
       channel?.postMessage(1)
-    },
+    }),
 
     /** One copy a day on this device, in case of a mistake or a bad update. */
     async keepCopy(date: string) {
@@ -103,7 +135,7 @@ export async function openStore() {
       for (const old of (await this.copies()).slice(KEEP_COPIES)) await set('copy:' + old, undefined)
     },
     async copies(): Promise<string[]> {
-      const keys = (await done(db.transaction('data').objectStore('data').getAllKeys())).map(String)
+      const keys = (await run(() => done(db.transaction('data').objectStore('data').getAllKeys()))).map(String)
       return keys.filter(k => k.startsWith('copy:')).map(k => k.slice(5)).sort().reverse()
     },
     async restoreCopy(date: string) {
@@ -111,16 +143,16 @@ export async function openStore() {
       await this.update(s => { Object.assign(s, upgrade(copy)); s.settings.lastBackup = lastBackup })
     },
 
-    photo: (id: string): Promise<string | undefined> => done(db.transaction('photos').objectStore('photos').get(id)),
-    async savePhoto(id: string, data: string) {
+    photo: (id: string): Promise<string | undefined> => run(() => done(db.transaction('photos').objectStore('photos').get(id))),
+    savePhoto: (id: string, data: string) => run(async () => {
       const tx = db.transaction('photos', 'readwrite'), end = finished(tx)
       tx.objectStore('photos').put(data, id)
       await end
-    },
-    async photos(): Promise<Record<string, string>> {
+    }),
+    photos: (): Promise<Record<string, string>> => run(async () => {
       const os = db.transaction('photos').objectStore('photos')
       const [keys, values] = await Promise.all([done(os.getAllKeys()), done(os.getAll())])
       return Object.fromEntries(keys.map((k, i) => [String(k), values[i]]))
-    },
+    }),
   }
 }

@@ -61,3 +61,12 @@ test('wrong or damaged files are refused', () => {
   for (const b of bad) expect(() => readBackup(b), b.slice(0, 40)).toThrow(Problem)
   expect(readBackup(JSON.stringify(good)).state.clients).toHaveLength(2)
 })
+test('storage dropped in the background, as iPhones do, is reopened', async () => {
+  const store = await openStore()
+  await store.update(s => saveClient(s, dana))
+  store.dropConnection()
+  await store.update(s => saveClient(s, { ...dana, firstName: 'Sam', phone: '5552349999' }))
+  store.dropConnection()
+  expect(Object.keys(await store.photos())).toEqual([])
+  expect((await openStore()).state.clients.map(c => c.firstName)).toEqual(['Dana', 'Sam'])
+})

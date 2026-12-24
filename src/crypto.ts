@@ -5,7 +5,12 @@ export const toB64 = (b: Uint8Array) => { let s = ''; for (let i = 0; i < b.leng
 export const fromB64 = (s: string): Bytes => Uint8Array.from(atob(s), c => c.charCodeAt(0))
 export const randomB64 = (n: number) => toB64(crypto.getRandomValues(new Uint8Array(n)))
 
-const aes = (raw: string) => crypto.subtle.importKey('raw', fromB64(raw), 'AES-GCM', false, ['encrypt', 'decrypt'])
+let last: { raw: string; key: Promise<CryptoKey> } | null = null
+/** Remembers the latest key, since a sync uses one key thousands of times. */
+const aes = (raw: string) => {
+  if (last?.raw !== raw) last = { raw, key: crypto.subtle.importKey('raw', fromB64(raw), 'AES-GCM', false, ['encrypt', 'decrypt']) }
+  return last.key
+}
 /** `label` ties the text to its place, so one record can't be passed off as another. */
 export async function seal(key: string, label: string, text: string): Promise<string> {
   const iv = crypto.getRandomValues(new Uint8Array(12))

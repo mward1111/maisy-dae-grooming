@@ -1,9 +1,9 @@
 import { fromPassword, open, randomB64, seal } from './crypto'
 import { alertsFor } from './logic/alerts'
 import { changes, mergeIn, type Incoming } from './logic/merge'
-import { emptyState, Problem, VERSION } from './logic/state'
+import { emptyState, Problem, VERSION, type State } from './logic/state'
 import { dateOf, stamp } from './logic/time'
-import type { Store, SyncState } from './store'
+import { NO_SYNC, type Store } from './store'
 
 export interface Conn { server: string; token: string; key: string }
 export interface Device { id: string; name: string; joined: number; seen: number; push: number; me: boolean }
@@ -11,7 +11,7 @@ export type Status = { state: 'off' | 'syncing' | 'ok' | 'offline' | 'signed-out
 export type Sync = Awaited<ReturnType<typeof createSync>>
 
 class Refused extends Error { constructor(public code: number, message: string) { super(message) } }
-const SEND = 150, SEND_BYTES = 250_000
+const SEND = 1000, SEND_BYTES = 800_000
 const SAY: Record<string, string> = {
   'wrong code': "That setup code isn't right.", 'wrong password': "That password isn't right.", wait: 'Too many wrong tries. Wait 15 minutes, then try again.',
   'already set up': 'Your shop is already set up. Choose "Join my shop" and use your shop password.', 'too many devices': 'Your shop has 20 devices, the most allowed. Remove one first.',
@@ -41,41 +41,47 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
     }
   }
 
+  /** The book as it was when everything was last sent. While it's the same object, there is nothing to look for. */
+  let sent: State | null = null
+  const unsent = async () => { const s = store.state; if (s === sent) return []; const list = changes(s, (await store.getSync() ?? NO_SYNC()).records); if (!list.length) sent = s; return list }
+
   async function round(joining = false) {
     const c = conn!
-    for (let tries = 0; tries < 50; tries++) {
-      const known: SyncState = (await store.get('sync')) ?? { rev: 0, k: '', records: {}, photos: [] }
-      const all = joining ? [] : changes(store.state, known.records), batch: { k: string; base: number; data: string | null; value: any }[] = []
+    for (let stuck = 0; stuck < 20; stuck++) {
+      const known = (await store.getSync()) ?? NO_SYNC(), from = known.rev
+      const all = joining ? [] : await unsent(), batch: { k: string; base: number; data: string | null; value: any }[] = []
       for (let i = 0, size = 0; i < all.length && i < SEND && size < SEND_BYTES; i++) {
         const { k, base, value } = all[i], data = value === null ? null : await seal(c.key, k, JSON.stringify(value))
         size += data?.length ?? 0
         batch.push({ k, base, data, value: value && structuredClone(value) })
       }
       const send = batch.map(({ k, base, data }) => ({ k, base, data }))
-      let r = await call('/sync', 'POST', { version: VERSION, since: known.rev, changes: send }, c)
+      let r = await call('/sync', 'POST', { version: VERSION, since: from, changes: send }, c)
       const accepted: Record<string, number> = r.accepted, incoming: Incoming[] = []
       for (;;) {
-        for (const x of r.records) incoming.push({ k: x.k, rev: x.rev, value: x.data === null ? null : JSON.parse(await open(c.key, x.k, x.data)) })
+        incoming.push(...await Promise.all(r.records.map(async (x: any) => ({ k: x.k, rev: x.rev, value: x.data === null ? null : JSON.parse(await open(c.key, x.k, x.data)) }))))
         if (!r.more) break
         r = await call('/sync', 'POST', { version: VERSION, since: r.next, changes: [] }, c)
       }
       // Signed out or joined elsewhere while waiting: this news belongs to the old connection.
       if (conn !== c) return
       const accept = batch.filter(b => b.k in accepted)
-      if (accept.length || incoming.length || r.next !== known.rev) await store.merge((s, sync) => {
+      if (accept.length || incoming.length || r.next !== from) await store.merge((s, sync) => {
         for (const { k, value } of accept) if (value === null) delete sync.records[k]; else sync.records[k] = { rev: accepted[k], value }
         mergeIn(s, sync.records, incoming.filter(x => accepted[x.k] !== x.rev), joining)
         sync.rev = r.next
       })
       joining = false
-      if (!changes(store.state, ((await store.get('sync')) as SyncState | undefined)?.records ?? {}).length) return
+      if (accept.length) stuck = 0
+      if (!(await unsent()).length) return
     }
     throw new Error('Sync did not settle')
   }
 
+  let photosDone: State | null = null
   async function photos() {
-    const c = conn!, sync: SyncState | undefined = await store.get('sync')
-    if (!sync) return
+    const c = conn!, s = store.state, sync = await store.getSync()
+    if (!sync || s === photosDone) return
     const used = new Set(store.state.pets.flatMap(p => p.photo ?? []))
     for (const id of used) {
       if (sync.photos.includes(id)) continue
@@ -84,18 +90,20 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
       await call(`/photo/${encodeURIComponent(id)}`, 'PUT', await seal(c.key, id, data), c)
       await store.merge((_, s) => { s.photos.push(id) })
     }
-    for (const id of sync.photos) if (!used.has(id)) {
+    for (const id of [...sync.photos]) if (!used.has(id)) {
       await call(`/photo/${encodeURIComponent(id)}`, 'DELETE', undefined, c)
       await store.merge((_, s) => { s.photos = s.photos.filter(x => x !== id) })
     }
+    if (s === store.state) photosDone = s
   }
 
-  let sentAlerts = ''
+  let sentAlerts = '', alertsDone: { s: State; day: string } | null = null
   async function alerts() {
-    const c = conn!, list = alertsFor(store.state, now()), text = JSON.stringify(list)
-    if (text === sentAlerts) return
-    await call('/alerts', 'PUT', { alerts: await Promise.all(list.map(async a => ({ at: a.at, data: await seal(c.key, 'alert', JSON.stringify(a)) }))) }, c)
-    sentAlerts = text
+    const c = conn!, s = store.state, day = dateOf(stamp(now()))
+    if (alertsDone?.s === s && alertsDone.day === day) return
+    const list = alertsFor(s, now()), text = JSON.stringify(list)
+    if (text !== sentAlerts) await call('/alerts', 'PUT', { alerts: await Promise.all(list.map(async a => ({ at: a.at, data: await seal(c.key, 'alert', JSON.stringify(a)) }))) }, c)
+    sentAlerts = text; alertsDone = { s, day }
   }
 
   async function runOnce(joining: boolean) {
@@ -105,8 +113,9 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
       const lock = typeof navigator === 'undefined' || !navigator.locks ? null : navigator.locks
       const work = async () => {
         // Remembered on the device, so an interrupted join can't send this device's defaults.
-        await round(joining || !!(await store.get('joining')))
-        await store.set('joining', undefined)
+        const first = joining || !!(await store.get('joining'))
+        await round(first)
+        if (first) await store.set('joining', undefined)
         await photos(); await alerts()
       }
       await (lock && !opts.now ? lock.request('sync', work) : work())
@@ -124,7 +133,7 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
     running = (async () => { do { again = false; await runOnce(joining); joining = false } while (again) })().finally(() => { running = null })
     return running
   }
-  const connect = async (c: Conn) => { await store.set('sync', undefined); await store.set('conn', c); conn = c; sentAlerts = '' }
+  const connect = async (c: Conn) => { await store.clearSync(); await store.set('conn', c); conn = c; sentAlerts = ''; sent = photosDone = alertsDone = null }
   const checkPassword = (p: string) => { if (p.length < 10) throw new Problem('Use at least 10 characters. A few random words work well.') }
   const lockKey = async (key: string, password: string) => {
     const salt = randomB64(16), { auth, unlock } = await fromPassword(password, salt, opts.rounds)
@@ -166,7 +175,7 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
     leave: () => ask(async () => {
       const mine = (await call('/devices').catch(() => null))?.devices.find((d: Device) => d.me)
       if (mine) await call(`/devices/${mine.id}`, 'DELETE').catch(() => {})
-      await store.set('conn', undefined); await store.set('sync', undefined)
+      await store.set('conn', undefined); await store.clearSync()
       conn = undefined; report({ state: 'off' })
     }),
     devices: () => ask(async () => (await call('/devices')).devices as Device[]),

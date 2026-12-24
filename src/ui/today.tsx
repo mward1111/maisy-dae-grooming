@@ -1,9 +1,9 @@
 import { apptsOn, canChange, doubleBooked, setStatus, warnings } from '../logic/booking'
 import type { Warning } from '../logic/booking'
 import { dollars, fullName, getClient, getPet, serviceNames, type Appt } from '../logic/state'
-import { logText, textLink, textsToSend, writeText } from '../logic/texts'
+import { logText, textLink, writeText } from '../logic/texts'
 import { addDays, dateLabel, dateOf, daysBetween, lengthLabel, stamp, timeLabel, validDate, weekday } from '../logic/time'
-import { apptLink, attempt, Avatar, Btn, Empty, Page, Tag, TextAction, useData, useNow, useStore, useSync, Warn } from './pieces'
+import { apptLink, attempt, Avatar, Btn, Empty, Page, Tag, TextAction, useData, useNow, useStore, useSync, useTexts, Warn } from './pieces'
 
 const dayWord = (date: string, today: string) => ({ '-1': 'Yesterday', 0: 'Today', 1: 'Tomorrow' })[daysBetween(today, date)] ?? dateLabel(date)
 
@@ -11,7 +11,7 @@ export function Today({ date }: { date?: string }) {
   const s = useData(), now = useNow(), today = dateOf(stamp(now))
   const day = date && validDate(date) ? date : today
   const list = apptsOn(s, day), live = list.filter(a => a.status !== 'cancelled' && a.status !== 'no_show')
-  const waiting = textsToSend(s, now).length, word = dayWord(day, today), tax = live.reduce((n, a) => n + a.tax, 0)
+  const waiting = useTexts(now).length, word = dayWord(day, today), tax = live.reduce((n, a) => n + a.tax, 0)
   return <Page title={word} sub={<>{word !== dateLabel(day) && <>{dateLabel(day)}. </>}{live.length ? `${live.length} ${live.length === 1 ? 'pet' : 'pets'}, ${dollars(live.reduce((n, a) => n + a.price, 0))}${tax ? ` + ${dollars(tax)} tax` : ''}` : 'Nothing booked'}</>}
     action={<a class="btn main" href={`#/book?date=${day < today ? today : day}`}>Book</a>}>
     <nav class="days" aria-label="Change day">
@@ -45,7 +45,7 @@ function Row({ a, now }: { a: Appt; now: Date }) {
 
 /** The usual next step for an appointment. "Ready" also opens the pickup text. */
 export function NextStep({ a, now }: { a: Appt; now: Date }) {
-  const s = useData(), store = useStore()
+  const s = useData(), store = useStore(), texts = useTexts(now)
   const set = (to: Appt['status']) => attempt(() => store.update(d => setStatus(d, a.id, to, new Date())))
   const isToday = dateOf(a.start) <= dateOf(stamp(now))
   if (a.status === 'unconfirmed') return <div class="act">
@@ -61,7 +61,7 @@ export function NextStep({ a, now }: { a: Appt; now: Date }) {
     }))}>Ready, text {client.firstName}</a></div>
   }
   if (a.status === 'ready') {
-    const t = textsToSend(s, now).find(t => t.appt?.id === a.id)
+    const t = texts.find(t => t.appt?.id === a.id)
     return <>{t && <TextAction item={t} />}<div class="act"><Btn kind={t ? 'plain' : 'main'} run={() => set('done')}>Picked up</Btn></div></>
   }
   return null
