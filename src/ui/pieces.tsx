@@ -152,6 +152,7 @@ export function Avatar({ pet, big }: { pet: Pet; big?: boolean }) {
   </svg>
 }
 
+export const Avatars = ({ pets }: { pets: Pet[] }) => pets.length > 1 ? <span class="avatars">{pets.slice(0, 3).map(p => <Avatar key={p.id} pet={p} />)}</span> : <Avatar pet={pets[0]} />
 export { KIND_LABEL }
 /** Opens the messages app, then asks whether the text really went, because a web page can't tell. */
 export function TextAction({ item }: { item: TextItem }) {

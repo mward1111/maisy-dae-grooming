@@ -86,6 +86,9 @@ function item(s: State, f: Found, kind: Kind, key: string, about: Appt[], told?:
     by: client.prefersCall ? 'call' : 'text', opened: log?.outcome === 'opened' && (!log.told || !told || sameFacts(log.told, told)),
   }
 }
+/** The pickup text for pets that came together, or for one. Its key is the one `textsToSend` uses. */
+export const readyText = (s: State, all: Appt[]) => { const [a] = all; return { key: a.family ? `ready:${a.family}:${a.start}` : `ready:${a.id}`, body: writeText(s, 'ready', all.map(x => x.petId), a) } }
+
 /** Names a list by what it says, so a list that has since changed counts as a new text. */
 const listKey = (kind: Kind, series: number | string, told: Facts) => {
   let h = 5381

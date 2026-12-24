@@ -1,7 +1,7 @@
-import { fullName } from '../logic/state'
+import { fullName, petNames } from '../logic/state'
 import { dueBack } from '../logic/texts'
 import { dateLabel, shortDate, timeLabel } from '../logic/time'
-import { Avatar, Empty, KIND_LABEL, Page, TextAction, useData, useNow, useBatch, useTexts } from './pieces'
+import { Avatar, Avatars, Empty, KIND_LABEL, Page, TextAction, useData, useNow, useBatch, useTexts } from './pieces'
 
 export function Texts() {
   const s = useData(), now = useNow(), list = useTexts(now), due = dueBack(s, now)
@@ -10,7 +10,7 @@ export function Texts() {
   return <Page title="Texts" sub={list.length ? `${list.length} to send` : 'All caught up'}>
     {!list.length && <Empty title="Nothing to send"><p>Confirmations and reminders appear here when they're due.</p></Empty>}
     <ul class="queue">{list.map(t => <li key={t.key}>
-      <div class="queue-head"><Avatar pet={t.pet} /><span><b>{t.pet.name}</b><span>{fullName(t.client)}</span></span><span class="kind">{KIND_LABEL[t.kind]}</span></div>
+      <div class="queue-head"><Avatars pets={t.pets} /><span><b>{petNames(t.pets)}</b><span>{fullName(t.client)}</span></span><span class="kind">{KIND_LABEL[t.kind]}</span></div>
       <p class="wording">{t.body}</p><TextAction item={t} /></li>)}</ul>
     <h2>Due back</h2>
     {!due.length && <p class="hint">Pets show up here a week before their next groom is due.</p>}

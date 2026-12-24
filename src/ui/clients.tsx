@@ -20,14 +20,15 @@ export function Clients() {
 }
 
 export function ClientPage({ id }: { id: number }) {
-  const s = useData(), store = useStore(), c = getClient(s, id), pets = s.pets.filter(p => p.clientId === id)
+  const s = useData(), store = useStore(), c = getClient(s, id), pets = s.pets.filter(p => p.clientId === id), active = pets.filter(p => p.active)
   return <Page title={fullName(c)} back="/clients" sub={formatPhone(c.phone)} action={<a class="btn plain" href={`#/client/${id}/edit`}>Edit</a>}>
     <div class="act"><a class="btn main" href={`sms:${c.phone}`}>Text</a><a class="btn plain" href={`tel:${c.phone}`}>Call</a></div>
     {(c.prefersCall || c.noPromos) && <p class="hint">{[c.prefersCall && 'Prefers phone calls.', c.noPromos && 'No due-back texts.'].filter(Boolean).join(' ')}</p>}
     {c.notes && <p>{c.notes}</p>}
     <h2>Pets</h2>
     <ul class="list">{pets.map(p => <li key={p.id}><a class="item" href={`#/pet/${p.id}`}><Avatar pet={p} /><span><b>{p.name}</b><span>{[p.breed, SIZE_LABEL[p.size], !p.active && 'Inactive'].filter(Boolean).join(', ')}</span></span></a></li>)}</ul>
-    <a class="btn plain" href={`#/pet/new?client=${id}`}>Add a pet</a>
+    <div class="act">{active.length > 1 && <a class="btn main" href={`#/book?pets=${active.map(p => p.id).join()}`}>Book {active.length === 2 ? 'both' : `all ${active.length}`} together</a>}
+      <a class="btn plain" href={`#/pet/new?client=${id}`}>Add a pet</a></div>
     <hr />
     <Confirm label="Delete client" question={`Delete ${fullName(c)}, their pets and all their visits? This can't be undone.`} yes="Delete everything"
       run={() => attempt(async () => { go('/clients'); await store.update(d => deleteClient(d, id)); say(`Deleted ${fullName(c)}`) })} />

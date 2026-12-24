@@ -90,3 +90,13 @@ Requested by the shop. Booking can repeat every 1 to 52 weeks, starting from the
 - A cancellation is offered even if no text ever went out, since the client may have been told in person.
 - Coming back to a shop never deletes anything there. What was deleted while away comes back.
 - Prices don't change on visits already booked **(my call)**.
+
+## Several pets of one client together (December 24)
+
+Requested by the shop: one booking for all of a client's pets coming at once.
+
+- Pick the pets together, or start with one and add the others. Each keeps its own services, length, price, tax, usual, warnings and history.
+- They share one arrival time. The shop is blocked for all their lengths added up, one after another, and they take one place whatever "pets at once" says **(my call)**.
+- The client gets one text naming all of them, for booking, moves, reminders, cancellations and pickup. The pickup text waits until the last one is ready.
+- Moving and cancelling ask "all of them" or "just this one". Checking in acts on all of them. Works with repeat visits.
+- In the data each pet still has its own appointment. They share a `family` number, and count as together while they start at the same time.

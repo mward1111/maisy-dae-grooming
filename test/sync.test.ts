@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, test } from 'vitest'
 import { open } from '../src/crypto'
 import { alertsFor } from '../src/logic/alerts'
 import { move, setStatus } from '../src/logic/booking'
-import { deleteClient, saveClient } from '../src/logic/state'
+import { deleteClient, saveClient, VERSION } from '../src/logic/state'
 import { sampleState } from '../src/logic/sample'
 import { openStore } from '../src/store'
 import { createSync } from '../src/sync'
@@ -269,7 +269,7 @@ test('removing a device and changing the password', async () => {
 })
 test('an app that is behind stops syncing instead of damaging newer data', async () => {
   const { a } = await pair(), { token } = await a.store.get('conn')
-  expect((await post('/sync', { version: 4, since: 0, changes: [] }, token)).status).toBe(200)
+  expect((await post('/sync', { version: VERSION + 1, since: 0, changes: [] }, token)).status).toBe(200)
   await a.sync.run()
   expect(a.sync.status.state).toBe('update')
 })

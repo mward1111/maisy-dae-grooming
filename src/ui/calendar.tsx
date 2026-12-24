@@ -1,5 +1,5 @@
-import { apptsOn, monthDays, monthTotals } from '../logic/booking'
-import { dollars, getPet, serviceNames } from '../logic/state'
+import { apptsOn, blockEnd, monthDays, monthTotals, together } from '../logic/booking'
+import { dollars, getPet, petNames, serviceNames } from '../logic/state'
 import { addDays, dateLabel, dateOf, monthName, shortDate, stamp, timeLabel, validDate, weekday, dayName } from '../logic/time'
 import { apptLink, Page, STATUS, useData, useNow } from './pieces'
 
@@ -20,9 +20,13 @@ export function Week({ date }: { date?: string }) {
       const list = apptsOn(s, d).filter(a => a.status !== 'cancelled')
       return <section class={d === today ? 'is-today' : ''} key={d}>
         <h2><a href={`#/day/${d}`}>{dateLabel(d)}</a></h2>
-        {list.map(a => <a class={`slot ${a.status}`} href={apptLink(a)} key={a.id}>
-          <time>{timeLabel(a.start)}</time><b>{getPet(s, a.petId).name}</b>
-          <span>{serviceNames(s, a.serviceIds)}</span><span class="state">{STATUS[a.status]}</span></a>)}
+        {list.map(a => {
+          // Pets that come together share one place, shown at the first of them.
+          const all = together(s, a).filter(x => list.includes(x)), many = all.length > 1, alike = all.every(x => x.status === a.status)
+          return (!many || all[0] === a) && <a class={`slot ${alike ? a.status : ''}`} href={apptLink(a)} key={a.id}>
+            <time>{timeLabel(a.start)}</time><b>{many ? petNames(all.map(x => getPet(s, x.petId))) : getPet(s, a.petId).name}</b>
+            <span>{many ? `Until ${timeLabel(blockEnd(s, a))}` : serviceNames(s, a.serviceIds)}</span><span class="state">{alike ? STATUS[a.status] : all.map(x => `${getPet(s, x.petId).name}: ${STATUS[x.status].toLowerCase()}`).join(', ')}</span></a>
+        })}
         {!list.length && <p class="none">{s.settings.closedDays.includes(weekday(d)) ? 'Closed' : 'Free'}</p>}
         {d >= today && <a class="add" href={`#/book?date=${d}`} aria-label={`Book on ${dateLabel(d)}`}>Book</a>}
       </section>

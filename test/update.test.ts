@@ -3,7 +3,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, test } from 'vitest'
 import { readBackup } from '../src/logic/backup'
-import { saveClient, upgrade } from '../src/logic/state'
+import { saveClient, upgrade, VERSION } from '../src/logic/state'
 import { openStore } from '../src/store'
 
 // Saved by the first published version. Never regenerate this file: it stands for a real shop's book.
@@ -26,14 +26,14 @@ describe('updating from the first version', () => {
   test('every client, pet, visit, text and photo is still there', async () => {
     await oldBrowser(old.state)
     const store = await openStore(), s = store.state
-    expect(s.version).toBe(3)
+    expect(s.version).toBe(VERSION)
     expect(s.clients).toEqual(old.state.clients)
     expect(s.pets).toEqual(old.state.pets)
     expect(s.texts).toEqual(old.state.texts)
     expect(s.appts).toEqual(old.state.appts.map((a: object) => ({ ...a, tax: 0 })))
     expect(s.settings).toMatchObject(old.state.settings)
     expect(await store.photo('p1')).toBe(old.photos.p1)
-    expect(await store.get('before-v3')).toEqual(old.state)
+    expect(await store.get(`before-v${VERSION}`)).toEqual(old.state)
   })
   test('new entries never reuse an old id', async () => {
     await oldBrowser(old.state)
@@ -44,7 +44,7 @@ describe('updating from the first version', () => {
     expect((await openStore()).state.clients).toHaveLength(old.state.clients.length + 1)
   })
   test('old backup files still restore', () => {
-    expect(readBackup(text).state).toMatchObject({ version: 3, clients: old.state.clients })
+    expect(readBackup(text).state).toMatchObject({ version: VERSION, clients: old.state.clients })
   })
   test('an older app refuses newer data instead of damaging it', async () => {
     await oldBrowser({ ...old.state, version: 99 })
