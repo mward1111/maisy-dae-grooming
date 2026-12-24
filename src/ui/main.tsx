@@ -67,7 +67,10 @@ const MENU = [['Today', '', ['', 'day', 'book', 'appt']], ['Calendar', 'week', [
 
 function App() {
   const s = useData(), now = useNow(), [hash, set] = useState(location.hash)
-  useEffect(() => { const f = () => { set(location.hash); scrollTo(0, 0); clearError() }; addEventListener('hashchange', f); return () => removeEventListener('hashchange', f) }, [])
+  useEffect(() => { const f = () => { set(location.hash); scrollTo(0, 0); clearError() }; addEventListener('hashchange', f)
+    // The page may have changed between the first drawing and now.
+    if (location.hash !== hash) f()
+    return () => removeEventListener('hashchange', f) }, [])
   const waiting = s.ready ? textsToSend(s, now).length : 0
   useEffect(() => { (waiting ? navigator.setAppBadge?.(waiting) : navigator.clearAppBadge?.())?.catch(() => {}) }, [waiting])
   if (!s.ready) return <><Welcome /><Toast /></>

@@ -1,6 +1,7 @@
 // Updating from the first published version, two devices sharing one shop, and a notification. Needs Playwright.
 import assert from 'node:assert/strict'
 import { execSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
@@ -11,7 +12,7 @@ const { chromium } = createRequire(import.meta.url)('playwright')
 const APP = 'http://localhost:4197', SERVER = 'http://localhost:4198', FIRST = 'bf50035a9037686275233ff84ac830ae07c08ca7', shots = process.env.SHOTS, OUT = 'dist-test'
 
 const mf = new Miniflare({
-  modules: true, compatibilityDate: '2026-08-01', port: 4198, bindings: { ORIGINS: APP, SETUP_CODE: 'DAISY123' }, durableObjects: { SHOP: { className: 'Shop', useSQLite: true } },
+  modules: true, compatibilityDate: '2026-08-01', port: 4198, bindings: { ORIGINS: APP, SETUP_HASH: createHash('sha256').update('DAISY1234567').digest('hex') }, durableObjects: { SHOP: { className: 'Shop', useSQLite: true } },
   script: (await build({ entryPoints: ['server/worker.ts'], bundle: true, write: false, format: 'esm', external: ['cloudflare:workers'] })).outputFiles[0].text,
 })
 await mf.ready
@@ -57,7 +58,7 @@ await visit(a, '#/settings/backup'); await see(a, 'Go back to'); await shot(a, '
 console.log('update notice: works, data kept')
 
 // 3. Set up on one device, join on another
-await visit(a, '#/settings/devices'); await tap(a, 'Set up my shop'); await a.getByLabel('Setup code').fill('daisy123')
+await visit(a, '#/settings/devices'); await tap(a, 'Set up my shop'); await a.getByLabel('Setup code').fill('daisy-1234-567')
 await a.getByLabel('Choose a shop password').fill('three random words'); await a.getByLabel('Type it again').fill('three random word'); await a.getByRole('button', { name: 'Set up my shop' }).last().click(); await see(a, "don't match"); await shot(a, 'setup')
 await a.getByLabel('Type it again').fill('three random words'); await a.getByRole('button', { name: 'Set up my shop' }).last().click(); await see(a, 'Up to date')
 const b = await open({ width: 1280, height: 850 })

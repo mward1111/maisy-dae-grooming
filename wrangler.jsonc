@@ -1,0 +1,16 @@
+// Cloudflare reads this file. It deploys server/ each time main changes.
+{
+  "name": "maisy-dae-grooming",
+  "main": "server/worker.ts",
+  "compatibility_date": "2026-08-01",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "vars": {
+    "ORIGINS": "https://mward1111.github.io",
+    // SHA-256 of the one-time setup code. The code is random, so this doesn't give it away.
+    "SETUP_HASH": "67b9dcf35d116da1aa1e78e91f19cc5e2eeab83128fe35d77bb03dae561efa63"
+  },
+  "durable_objects": { "bindings": [{ "name": "SHOP", "class_name": "Shop" }] },
+  // SQLite storage is the kind included in Cloudflare's free plan.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Shop"] }]
+}

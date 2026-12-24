@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
-import { createECDH, randomBytes } from 'node:crypto'
+import { createECDH, createHash, randomBytes } from 'node:crypto'
 import { build } from 'esbuild'
 import * as ece from 'http_ece'
 import { Miniflare } from 'miniflare'
@@ -18,7 +18,7 @@ let mf: Miniflare, server: string, pushed: { url: string; headers: Headers; body
 beforeEach(async () => {
   pushed = []; pushStatus = 201
   mf = new Miniflare({
-    modules: true, script: code, compatibilityDate: '2026-08-01', bindings: { ORIGINS: ORIGIN, SETUP_CODE: 'DAISY123' },
+    modules: true, script: code, compatibilityDate: '2026-08-01', bindings: { ORIGINS: ORIGIN, SETUP_HASH: createHash('sha256').update('DAISY1234567').digest('hex') },
     durableObjects: { SHOP: { className: 'Shop', useSQLite: true } },
     outboundService: async (r: any) => { pushed.push({ url: r.url, headers: r.headers, body: Buffer.from(await r.arrayBuffer()) }); return new Response(null, { status: pushStatus }) },
   } as any)
@@ -38,7 +38,7 @@ const post = (path: string, body: unknown, token = '') => fetch(server + path, {
 
 async function pair() {
   const a = await device(true), b = await device()
-  await a.sync.setup('daisy123', PASSWORD, 'Phone')
+  await a.sync.setup('daisy-1234 567', PASSWORD, 'Phone')
   await b.sync.join(PASSWORD, 'iPad')
   return { a, b }
 }
@@ -95,10 +95,10 @@ test('the server never sees a name, number or the password', async () => {
 test('strangers are kept out', async () => {
   const x = await device(true)
   await expect(x.sync.setup('WRONG', PASSWORD, 'x')).rejects.toThrow("code isn't right")
-  await expect(x.sync.setup('DAISY123', 'short', 'x')).rejects.toThrow('10 characters')
-  await x.sync.setup('DAISY123', PASSWORD, 'Phone')
+  await expect(x.sync.setup('DAISY1234567', 'short', 'x')).rejects.toThrow('10 characters')
+  await x.sync.setup('DAISY1234567', PASSWORD, 'Phone')
   const y = await device()
-  await expect(y.sync.setup('DAISY123', PASSWORD, 'y')).rejects.toThrow('already set up')
+  await expect(y.sync.setup('DAISY1234567', PASSWORD, 'y')).rejects.toThrow('already set up')
   await expect(y.sync.join('not the password', 'y')).rejects.toThrow("password isn't right")
   expect(y.store.state.services.length).toBe(7) // a failed join changes nothing
   for (const [m, p] of [['POST', '/sync'], ['GET', '/devices'], ['GET', '/photo/p1'], ['PUT', '/alerts'], ['POST', '/password']]) expect((await fetch(server + p, { method: m, ...(m !== 'GET' && { body: '{}' }) })).status, p).toBe(401)
@@ -109,7 +109,7 @@ test('strangers are kept out', async () => {
 })
 test('a join cut off halfway never overwrites the shop', async () => {
   const a = await device(true), b = await device(), real = globalThis.fetch
-  await a.sync.setup('DAISY123', PASSWORD, 'Phone')
+  await a.sync.setup('DAISY1234567', PASSWORD, 'Phone')
   let calls = 0
   globalThis.fetch = (u, i) => String(u).endsWith('/sync') && ++calls === 2 ? Promise.reject(new TypeError('cut')) : real(u, i)
   await expect(b.sync.join(PASSWORD, 'iPad')).rejects.toThrow("Can't reach")
@@ -120,7 +120,7 @@ test('a join cut off halfway never overwrites the shop', async () => {
 test('setup cut off halfway: joining from the same device keeps its book', async () => {
   const a = await device(true), real = globalThis.fetch
   globalThis.fetch = async (u, i) => { const r = await real(u, i); if (String(u).endsWith('/setup')) throw new TypeError('cut'); return r }
-  await expect(a.sync.setup('DAISY123', PASSWORD, 'Phone')).rejects.toThrow("Can't reach")
+  await expect(a.sync.setup('DAISY1234567', PASSWORD, 'Phone')).rejects.toThrow("Can't reach")
   globalThis.fetch = real
   await a.sync.join(PASSWORD, 'Phone')
   expect(names(a)).toEqual(['Dana', 'Sam'])
@@ -128,7 +128,7 @@ test('setup cut off halfway: joining from the same device keeps its book', async
   expect(names(b)).toEqual(['Dana', 'Sam'])
 })
 test('joining keeps a copy of what was on the device', async () => {
-  const a = await device(true); await a.sync.setup('DAISY123', PASSWORD, 'Phone')
+  const a = await device(true); await a.sync.setup('DAISY1234567', PASSWORD, 'Phone')
   const b = await device(); await b.store.update(s => saveClient(s, eve))
   await b.sync.join(PASSWORD, 'iPad')
   expect(names(b)).toEqual(['Dana', 'Sam'])

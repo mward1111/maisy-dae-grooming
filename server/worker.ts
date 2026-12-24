@@ -5,7 +5,7 @@ import { isPushService, newVapid, send, type Subscription, type Vapid } from './
  * Keeps one shop's devices in step and sends its notifications.
  * Everything about clients arrives already encrypted, with a key this server never sees.
  */
-interface Env { SHOP: DurableObjectNamespace<Shop>; ORIGINS: string; SETUP_CODE: string }
+interface Env { SHOP: DurableObjectNamespace<Shop>; ORIGINS: string; SETUP_HASH: string }
 
 const MAX_BODY = 1_900_000, PAGE = 400, PAGE_BYTES = 900_000, MAX_DEVICES = 20
 const json = (body: unknown, status = 200) => Response.json(body, { status })
@@ -112,7 +112,8 @@ export class Shop extends DurableObject<Env> {
 
   async setup(b: any) {
     if (this.blocked()) return fail(429, 'wait')
-    if (!this.env.SETUP_CODE || String(b.code ?? '').trim().toUpperCase() !== this.env.SETUP_CODE) { this.failed(); return fail(403, 'wrong code') }
+    // Spaces, dashes and lower case don't matter.
+    if (await hash(String(b.code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')) !== this.env.SETUP_HASH) { this.failed(); return fail(403, 'wrong code') }
     if (![b.auth, b.salt, b.wrapped].every(x => text(x, 500))) return fail(400, 'bad request')
     const auth = await hash(b.auth)
     if (this.meta('auth')) return fail(409, 'already set up')

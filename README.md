@@ -25,7 +25,6 @@ The address holds only the app, never client data.
     npm test               # rules, texts, storage
     npm start              # builds, then http://localhost:4173
     npm run walkthrough    # uses the built app in a browser; needs Playwright
-    npm run deploy-server  # puts server/ on Cloudflare; needs a Cloudflare token
 
 To publish a change, run `./publish.sh`. It puts the build on the `gh-pages` branch, which GitHub Pages serves.
 
@@ -40,4 +39,4 @@ To publish a change, run `./publish.sh`. It puts the build on the `gh-pages` bra
 
 ## The server
 
-`server/` is one Cloudflare Worker with one SQLite Durable Object, which fits the free plan. `ORIGINS` lists the app's address, and the `SETUP_CODE` secret lets the first device claim the shop. Put the server's address in `server/address.txt` before building the app.
+`server/` is one Cloudflare Worker with one SQLite Durable Object, which fits the free plan. Cloudflare is connected to this repository and deploys `main` using `wrangler.jsonc`, where `ORIGINS` is the app's address and `SETUP_HASH` checks the one-time code that lets the first device claim the shop. The server's own address is in `server/address.txt`, which the app's build reads.
