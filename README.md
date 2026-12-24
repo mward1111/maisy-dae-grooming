@@ -27,7 +27,7 @@ The address holds only the app, never client data.
     npm run walkthrough    # uses the built app in a browser; needs Playwright
     npm run deploy-server  # puts server/ on Cloudflare; needs a Cloudflare token
 
-To publish a change, run `npm run build` and commit the contents of `dist` to the `gh-pages` branch. GitHub Pages serves that branch.
+To publish a change, run `./publish.sh`. It puts the build on the `gh-pages` branch, which GitHub Pages serves.
 
 `src/logic` has the rules, `src/store.ts` saves, `src/ui` has the screens. To change the icon, replace the files in `static` and `src/maisy.webp`.
 
