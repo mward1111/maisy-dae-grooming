@@ -141,10 +141,10 @@ describe('from the audit', () => {
     const late = at('2027-01-12 10:20'); cancelLater(s, list[0].id, late, true)
     expect(texts(s, late).map(t => t.body)).toEqual([expect.stringContaining('are cancelled: Tue Feb 23, Tue Apr 6 and Tue May 18')])
   })
-  test('cancelled at a time the client was never told of: the text names the one they know', () => {
+  test('moved without a text, then cancelled: the text names the time they were told and the new one', () => {
     const { s, bella } = seed(), a = bookAt(s, bella.id, '2027-01-12 14:00'); sendAll(s)
     move(s, a.id, { date: '2027-01-13', time: '09:00', minutes: 60, tell: true }, NOW); setStatus(s, a.id, 'cancelled', NOW)
-    expect(texts(s).map(t => t.body)).toEqual([expect.stringContaining('on Tue Jan 12 at 2:00 PM is cancelled')])
+    expect(texts(s).map(t => t.body)).toEqual([expect.stringContaining('are cancelled: Tue Jan 12 at 2:00 PM and Wed Jan 13 at 9:00 AM')])
   })
   test('two visits on one day are not moved onto each other', () => {
     const { s, bella } = seed(), p = plan(s, bella.id, { count: 3 }); p[1] = { ...p[0], time: '15:00' }

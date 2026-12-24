@@ -1,5 +1,5 @@
 import { getAppt, getPet, newId, Problem, type Appt, type Pet, type Size, type State, type Status } from './state'
-import { noteArrival, noteInPerson, noteOlder } from './told'
+import { forgetArrival, noteArrival, noteInPerson, noteOlder } from './told'
 import { addDays, addMinutes, dateOf, shortDate, stamp, timeOf, validDate, validTime, weekday } from './time'
 
 const NEXT: Record<Status, Status[]> = {
@@ -13,7 +13,8 @@ const NEXT: Record<Status, Status[]> = {
 }
 export const canChange = (from: Status, to: Status) => NEXT[from].includes(to)
 export const endOf = (a: Pick<Appt, 'start' | 'minutes'>) => addMinutes(a.start, a.minutes)
-export const canMove = (a: Appt) => a.status === 'unconfirmed' || a.status === 'confirmed'
+const canMoveTo = (x: Status) => x === 'unconfirmed' || x === 'confirmed'
+export const canMove = (a: Appt) => canMoveTo(a.status)
 
 const sameSet = (a: number[], b: number[]) => a.length === b.length && a.every(x => b.includes(x))
 
@@ -100,6 +101,7 @@ export function setStatus(s: State, id: number, to: Status, now: Date, tell = tr
   if (!canChange(a.status, to)) throw new Problem('This appointment has already changed. Check its status and try again.')
   if (to === 'cancelled') noteOlder(s, a, now)
   if (to === 'checked_in' && canMove(a)) noteArrival(s, a, now)
+  if (a.status === 'checked_in' && canMoveTo(to)) forgetArrival(s, a)
   a.status = to
   if (to === 'cancelled') {
     a.tell = tell

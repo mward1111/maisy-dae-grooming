@@ -48,7 +48,7 @@ interface Found { texts: Map<string, TextLog>; pets: Map<number, Pet>; series: M
 function index(s: State): Found {
   const series = new Map<number, Appt[]>()
   for (const a of s.appts) if (a.series) { const l = series.get(a.series); if (l) l.push(a); else series.set(a.series, [a]) }
-  const booked = new Set(s.appts.filter(canMove).map(a => `${a.petId}@${a.start}`))
+  const booked = new Set(s.appts.filter(a => a.status !== 'cancelled' && a.status !== 'no_show').map(a => `${a.petId}@${a.start}`))
   return { booked, texts: new Map(s.texts.map(t => [t.key, t])), pets: new Map(s.pets.map(p => [p.id, p])), series, heard: heardAbout(s, new Map(s.appts.map(a => [a.id, a]))) }
 }
 
@@ -80,7 +80,8 @@ function newsOf(f: Found, a: Appt, now: string): { on: Kind } | { off: string[];
   const heard = f.heard.get(a.id) ?? [], firm = heard.filter(h => !h.maybe)
   if (canMove(a) && a.start > now) {
     if (firm.length && heard.every(h => h.v === a.start)) return null
-    if (!a.tell && !firm.some(h => h.v === a.start)) return null
+    // Earlier versions kept no record of a change made without a text, only that it was.
+    if (!a.tell && firm.every(h => h.old)) return null
     return { on: heard.some(h => h.v !== null && h.v !== a.start) ? 'moved' : 'booked' }
   }
   const off = (list: Heard[]) => {
@@ -92,9 +93,10 @@ function newsOf(f: Found, a: Appt, now: string): { on: Kind } | { off: string[];
   if (HERE.has(a.status)) return off(heard.filter(h => stray(h, a, now)))
   const missed = a.start <= now && (canMove(a) || a.status === 'no_show')
   if (!missed && !(a.status === 'cancelled' && (a.tell || firm.some(h => h.v === null)))) return null
-  // Without any text they may still know, from the phone or the counter, so a cancellation is offered all the same.
-  if (!heard.length) return !missed && a.start > now && !f.booked.has(`${a.petId}@${a.start}`) ? { off: [a.start], unheard: true } : null
-  return off(heard)
+  // They may also know the time in the book, from the phone or the counter, even if no text about it went.
+  const book: Heard[] = !missed && a.tell && !firm.some(h => h.v === null) ? [{ uids: [], v: a.start, at: '', sent: false, old: false, maybe: false }] : []
+  const news = off([...heard, ...book])
+  return news && { ...news, unheard: !heard.length }
 }
 
 const URGENCY: Kind[] = ['ready', 'cancelled', 'stopped', 'moved', 'series', 'nudge', 'reminder', 'booked']
@@ -113,7 +115,9 @@ export function textsToSend(s: State, nowDate: Date, f = index(s)): TextItem[] {
   const inWindow = (a: Appt) => daysBetween(a.timeSetAt, a.start) > remindDays && daysBetween(now, a.start) <= remindDays
   const single = (a: Appt, kind: Kind, gone: Appt[] = []) => {
     // Someone who has heard nothing yet, this close to the day, needs only the reminder.
-    const k = kind === 'booked' && inWindow(a) && !handled('reminder', a) ? 'reminder' : kind
+    // A question that is still open stays the same question.
+    const asking = (['moved', 'booked'] as const).find(k => { const t = f.texts.get(keyOf(k, a)); return t?.outcome === 'opened' && (!t.told || t.told[a.id] === a.start) })
+    const k = asking ?? (kind === 'booked' && inWindow(a) && !handled('reminder', a) ? 'reminder' : kind)
     add(k, keyOf(k, a), [a, ...gone], { [a.id]: a.start, ...Object.fromEntries(gone.map(x => [x.id, null])) })
     quiet.add(a.id)
   }

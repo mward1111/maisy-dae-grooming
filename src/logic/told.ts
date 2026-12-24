@@ -9,7 +9,7 @@ export const OTHER = 'other'
 export interface Heard { uids: string[]; v: Told; at: string; moves?: number; sent: boolean; /** From a version that didn't note what replaced what. */ old: boolean; /** The messages app was opened, but nobody said whether it went. */ maybe: boolean }
 
 export const sentAt = (t: Pick<TextLog, 'at' | 'ms'>) => t.ms ?? Date.parse(t.at + ':00')
-const uidOf = (t: TextLog) => t.uid ?? `${t.key}@${t.at}`
+export const uidOf = (t: TextLog) => t.uid ?? `${t.key}@${t.at}`
 
 function toldBy(t: TextLog, appts: Map<number, Appt>): Record<string, Told> {
   if (t.told) return t.told
@@ -63,8 +63,8 @@ export function place(s: State, ids: number[], outcome: TextLog['outcome'], was?
 }
 
 /** "Let them know" was left off, so whoever made the change has told the client in person. */
-export function noteInPerson(s: State, a: Appt, told: Told, now: Date) {
-  const key = `quiet:${a.id}:${a.moves}:${told ?? 'off'}`, was = s.texts.find(t => t.key === key)
+export function noteInPerson(s: State, a: Appt, told: Told, now: Date, name = told ?? 'off') {
+  const key = `quiet:${a.id}:${a.moves}:${name}`, was = s.texts.find(t => t.key === key)
   s.texts = s.texts.filter(t => t !== was)
   s.texts.push({ key, kind: told ? 'booked' : 'cancelled', clientId: getPet(s, a.petId).clientId, petId: a.petId, apptId: a.id, body: '', at: stamp(now), ms: +now, outcome: 'skipped', told: { [a.id]: told }, moves: { [a.id]: a.moves }, ...place(s, [a.id], 'skipped', was) })
 }
@@ -74,8 +74,10 @@ export function noteOlder(s: State, a: Appt, now: Date) {
 }
 /** The pet is here, so whatever its owner was told before, they know the time now. */
 export function noteArrival(s: State, a: Appt, now: Date) {
-  if (heardAbout(s, new Map([[a.id, a]]), new Set([a.id])).get(a.id)?.some(h => h.v !== a.start)) noteInPerson(s, a, a.start, now)
+  if (heardAbout(s, new Map([[a.id, a]]), new Set([a.id])).get(a.id)?.some(h => h.v !== a.start)) noteInPerson(s, a, a.start, now, 'here')
 }
+/** Check-in was a mistake, so it proves nothing after all. */
+export const forgetArrival = (s: State, a: Appt) => { s.texts = s.texts.filter(t => t.key !== `quiet:${a.id}:${a.moves}:here`) }
 
 const WEIGHT = { opened: 0, skipped: 1, sent: 2 }
 /** Two devices recorded the same text without knowing of each other. One record then stands for both, and for everything either replaced. */

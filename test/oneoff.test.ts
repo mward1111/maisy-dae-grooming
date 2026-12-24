@@ -87,3 +87,47 @@ test('a cancellation never names a time the pet is still booked for', () => {
   move(s, b.id, to('2027-01-15', '10:00', false), NOW) // that time is free again, and Dana may still have it in mind
   expect(list(s).map(t => t.body)).toEqual([expect.stringContaining('on Tue Jan 12 at 2:00 PM is cancelled')])
 })
+
+// From the fourth audit.
+test('moved by phone with the text left unsent: a cancellation names the new day too', () => {
+  for (const day of ['2027-01-05 09:00', '2027-01-13 09:00']) {
+    const { s, a } = booked(); move(s, a.id, to('2027-01-15', '09:00'), NOW); setStatus(s, a.id, 'cancelled', at(day))
+    expect(list(s, at(day))).toHaveLength(1); expect(list(s, at(day))[0].body).toContain('Fri Jan 15 at 9:00 AM')
+    answer(s, 'opened', at(day)); expect(show(s, at(day))[0]).toMatch(/\?$/); answer(s, 'sent', at(day)); expect(show(s, at(day))).toEqual([])
+  }
+})
+test('a tapped cancellation is asked about even if the booking was never texted', () => {
+  const { s, bella } = seed(), a = bookAt(s, bella.id, '2027-01-12 14:00'); setStatus(s, a.id, 'cancelled', NOW)
+  expect(show(s)).toEqual(['cancelled']); answer(s, 'opened'); expect(show(s)).toEqual(['cancelled?']); answer(s, 'sent'); expect(show(s)).toEqual([])
+})
+test('rebooked for the same time and checked in early: nothing is called off', () => {
+  const { s, bella, a } = booked(); setStatus(s, a.id, 'cancelled', NOW)
+  const b = bookAt(s, bella.id, '2027-01-12 14:00'), early = at('2027-01-12 13:45')
+  setStatus(s, b.id, 'checked_in', early); expect(show(s, early)).toEqual([])
+})
+test('undoing a check-in brings a waiting text back', () => {
+  const { s, a } = booked(); move(s, a.id, to('2027-01-04', '15:00'), NOW); expect(show(s)).toEqual(['moved'])
+  setStatus(s, a.id, 'checked_in', NOW); expect(show(s)).toEqual([]); setStatus(s, a.id, 'confirmed', NOW); expect(show(s)).toEqual(['moved'])
+})
+test('going back to before a move the client was texted about: they are told the old time again', () => {
+  const { s, bella } = seed(), a = bookAt(s, bella.id, '2027-01-12 14:00', 60, { tell: false }), before = structuredClone(a)
+  move(s, a.id, to('2027-01-15', '09:00'), NOW); answer(s, 'sent'); Object.assign(a, before)
+  expect(list(s).map(t => t.body)).toEqual([expect.stringContaining('is now Tue Jan 12 at 2:00 PM')])
+})
+test('an unanswered move text from the live version stays the same question', () => {
+  const { s, dana, bella } = seed(), a = bookAt(s, bella.id, '2027-01-12 14:00'); move(s, a.id, to('2027-01-15', '09:00'), NOW)
+  s.texts = [{ key: `moved:${a.id}:1`, kind: 'moved', clientId: dana.id, petId: bella.id, apptId: a.id, body: 'x', at: '2027-01-04T10:01', outcome: 'opened' }]
+  expect(show(s)).toEqual(['moved?']); answer(s, 'sent'); expect(show(s)).toEqual([])
+})
+test('a silent change made in the live version is still not texted about', () => {
+  const { s, dana, bella } = seed(), a = bookAt(s, bella.id, '2027-01-12 14:00')
+  s.texts = [{ key: `booked:${a.id}:0`, kind: 'booked', clientId: dana.id, petId: bella.id, apptId: a.id, body: 'x', at: '2027-01-04T10:01', outcome: 'sent' }]
+  Object.assign(a, { start: '2027-01-15T09:00', moves: 1, tell: false }); expect(show(s)).toEqual([])
+})
+test('adding a set-aside book with texts from before and after the update asks for nothing again', () => {
+  const { s: old, dana, bella } = seed(), a = bookAt(old, bella.id, '2027-01-12 14:00')
+  old.texts = [{ key: `booked:${a.id}:0`, kind: 'booked', clientId: dana.id, petId: bella.id, apptId: a.id, body: 'x', at: '2027-01-04T10:01', outcome: 'sent' }]
+  move(old, a.id, to('2027-01-14', '09:00'), NOW); answer(old, 'sent'); expect(show(old)).toEqual([])
+  const { s } = seed(); s.clients[0].phone = '+15559990000'
+  expect(addFrom(s, old).visits).toBe(1); expect(show(s)).toEqual([])
+})

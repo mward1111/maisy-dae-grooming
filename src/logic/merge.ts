@@ -1,5 +1,5 @@
-import { newId, type Pet, type State } from './state'
-import { joinTexts } from './told'
+import { newId, type Pet, type State, type TextLog } from './state'
+import { joinTexts, uidOf } from './told'
 
 /** Each saved thing travels on its own, under a key such as 'pet:123'. A null value means deleted. */
 export interface Incoming { k: string; rev: number; value: any }
@@ -96,6 +96,8 @@ export function addFrom(s: State, old: State): { clients: number; pets: number; 
       }
     }
   }
+  // Records from the live version are named after their key, so when that changes, whatever refers to them must follow.
+  const renamed = new Map<string, string>(), later: TextLog[] = []
   for (const t of old.texts) {
     const pet = pets.get(t.petId), apptId = t.apptId && visits.get(t.apptId)
     if (!pet || (t.apptId && !apptId)) continue
@@ -103,10 +105,13 @@ export function addFrom(s: State, old: State): { clients: number; pets: number; 
     const key = t.kind === 'series' || t.kind === 'stopped' ? t.key : t.key.replace(`:${from}`, `:${to}`)
     if (haveText.has(key)) continue
     haveText.add(key)
+    if (!t.uid) renamed.set(uidOf(t), uidOf({ ...t, key }))
     const remap = <V,>(m?: Record<string, V>) => m && Object.fromEntries(Object.entries(m).flatMap(([id, v]) => visits.has(Number(id)) ? [[visits.get(Number(id))!, v]] : []))
     const news = Object.fromEntries(Object.entries({ told: remap(t.told), moves: remap(t.moves), over: remap(t.over) }).filter(([, v]) => v))
-    s.texts.push({ ...structuredClone(t), key, clientId: pet.clientId, petId: pet.id, ...(apptId && { apptId }), ...news })
+    later.push({ ...structuredClone(t), key, clientId: pet.clientId, petId: pet.id, ...(apptId && { apptId }), ...news })
   }
+  const name = (u: string) => renamed.get(u) ?? u
+  for (const t of later) s.texts.push({ ...t, ...(t.also && { also: t.also.map(name) }), ...(t.over && { over: Object.fromEntries(Object.entries(t.over).map(([id, us]) => [id, us.map(name)])) }) })
   return added
 }
 
