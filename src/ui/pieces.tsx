@@ -1,12 +1,19 @@
 import { createContext, type ButtonHTMLAttributes, type ComponentChildren } from 'preact'
 import { useContext, useEffect, useId, useRef, useState } from 'preact/hooks'
 import type { Store } from '../store'
+import type { Sync } from '../sync'
 import { Problem, type Appt, type Pet, type State, type Status } from '../logic/state'
 import type { Warning } from '../logic/booking'
 import { forgetText, KIND_LABEL, logText, textLink, type TextItem } from '../logic/texts'
 
 export const StoreContext = createContext<Store>(null!)
 export const useStore = () => useContext(StoreContext)
+export const SyncContext = createContext<Sync>(null!)
+export function useSync(): Sync {
+  const sync = useContext(SyncContext), [, redraw] = useState({})
+  useEffect(() => sync.subscribe(() => redraw({})), [sync])
+  return sync
+}
 
 export function useData(): State {
   const store = useStore(), [, redraw] = useState({})
@@ -82,13 +89,13 @@ export function Btn({ kind = 'plain', run, class: c, ...rest }: BtnProps) {
 
 type Base = { label: string; hint?: ComponentChildren }
 export function Field({ label, hint, onText, ...rest }: Base & {
-  value: string; onText: (v: string) => void; type?: 'text' | 'search' | 'tel' | 'number' | 'date' | 'time'
+  value: string; onText: (v: string) => void; type?: 'text' | 'password' | 'search' | 'tel' | 'number' | 'date' | 'time'
   inputMode?: 'numeric' | 'decimal'; placeholder?: string; min?: string; max?: string; step?: string
 }) {
   const id = useId()
   return <div class="field">
     <label for={id}>{label}</label>
-    <input autoComplete="off" {...rest as { type: 'text'; value: string }} id={id} aria-describedby={hint ? id + 'h' : undefined} onInput={e => onText(e.currentTarget.value)} />
+    <input autoComplete="off" autoCapitalize={rest.type === 'password' ? 'none' : undefined} {...rest as { type: 'text'; value: string }} id={id} aria-describedby={hint ? id + 'h' : undefined} onInput={e => onText(e.currentTarget.value)} />
     {hint && <p class="hint" id={id + 'h'}>{hint}</p>}
   </div>
 }
@@ -116,11 +123,11 @@ export const Empty = ({ title, children }: { title: string; children?: Component
 
 /** A pet's photo, or its own gingham bandana. */
 export function Avatar({ pet, big }: { pet: Pet; big?: boolean }) {
-  const store = useStore(), [src, set] = useState<string>(), clip = useId()
+  const sync = useContext(SyncContext), [src, set] = useState<string>(), clip = useId()
   useEffect(() => {
     let live = true
     set(undefined)
-    if (pet.photo) store.photo(pet.photo).then(d => { if (live) set(d) }, () => {})
+    if (pet.photo) sync.photo(pet.photo).then(d => { if (live) set(d) }, () => {})
     return () => { live = false }
   }, [pet.photo])
   const size = big ? 96 : 48

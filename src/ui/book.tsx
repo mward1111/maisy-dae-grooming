@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks'
-import { book, openTimes, suggest, warnings } from '../logic/booking'
+import { book, openTimes, percent, suggest, taxFor, warnings } from '../logic/booking'
 import { dollars, fullName, getClient, parseDollars, Problem, searchClients, type Pet, type State } from '../logic/state'
 import { addDays, dateLabel, dateOf, stamp, timeLabel, validDate } from '../logic/time'
 import { attempt, Area, Avatar, Btn, Check, Field, go, Page, say, useData, useNow, useStore, Warn } from './pieces'
@@ -22,19 +22,21 @@ export function Book({ q }: { q: URLSearchParams }) {
   }
   const [f, set] = useState(() => {
     const ids = usualServices(s, first)
-    return { petId: first?.id ?? 0, ids, ...guess(first, ids), date: asked && validDate(asked) ? asked : today, time: q.get('time') ?? '', notes: '', saveUsual: false, tell: true }
+    return { petId: first?.id ?? 0, ids, ...guess(first, ids), date: asked && validDate(asked) ? asked : today, time: q.get('time') ?? '', notes: '', saveUsual: false, tell: true, tax: null as string | null }
   })
   const [find, setFind] = useState('')
   const pet = petIn(s, f.petId), client = pet && getClient(s, pet.clientId)
-  const choose = (p: Pet | undefined) => { const ids = usualServices(s, p); set({ ...f, petId: p?.id ?? 0, ids, ...guess(p, ids) }) }
-  const toggle = (id: number) => { const ids = f.ids.includes(id) ? f.ids.filter(x => x !== id) : [...f.ids, id]; set({ ...f, ids, ...guess(pet, ids) }) }
+  const choose = (p: Pet | undefined) => { const ids = usualServices(s, p); set({ ...f, petId: p?.id ?? 0, ids, ...guess(p, ids), tax: null }) }
+  const toggle = (id: number) => { const ids = f.ids.includes(id) ? f.ids.filter(x => x !== id) : [...f.ids, id]; set({ ...f, ids, ...guess(pet, ids), tax: null }) }
+  const cents = parseDollars(f.price), { taxRate } = s.settings
+  const autoTax = pet && cents !== null ? taxFor(s, cents, f.ids, pet.size) : 0, tax = f.tax ?? dollars(autoTax).slice(1), taxCents = parseDollars(tax)
   const minutes = Number(f.minutes), times = pet && minutes ? openTimes(s, { petId: pet.id, date: f.date, minutes }, now) : []
 
   const save = () => attempt(async () => {
     if (!pet) throw new Problem('Pick a pet first.')
     const a = await store.update(d => book(d, {
       petId: pet.id, serviceIds: f.ids, date: f.date, time: f.time, minutes: f.minutes.trim() ? minutes : NaN,
-      price: parseDollars(f.price) ?? NaN, notes: f.notes, tell: f.tell, saveUsual: f.saveUsual,
+      price: cents ?? NaN, tax: taxRate ? taxCents ?? NaN : 0, notes: f.notes, tell: f.tell, saveUsual: f.saveUsual,
     }, new Date()))
     say(`Booked ${pet.name}, ${dateLabel(a.start)} at ${timeLabel(a.start)}`)
     go(`/appt/${a.id}`)
@@ -59,8 +61,10 @@ export function Book({ q }: { q: URLSearchParams }) {
     </div></fieldset>
     <div class="pair">
       <Field label="Minutes" type="number" inputMode="numeric" min="5" max="600" step="5" value={f.minutes} onText={v => set({ ...f, minutes: v, from: null })} />
-      <Field label="Price ($)" inputMode="decimal" value={f.price} onText={v => set({ ...f, price: v, from: null })} />
+      <Field label="Price ($)" inputMode="decimal" value={f.price} onText={v => set({ ...f, price: v, from: null, tax: null })} />
     </div>
+    {taxRate > 0 && <div class="pair"><Field label={`Tax ($), ${percent(taxRate)}%`} inputMode="decimal" value={tax} onText={v => set({ ...f, tax: v })} />
+      <p class="sum">Total <b>{cents !== null && taxCents !== null ? dollars(cents + taxCents) : ''}</b></p></div>}
     {f.from && <p class="hint">{FROM[f.from]} {f.from === 'preset' ? `${pet.size === 'xlarge' ? 'extra large' : pet.size} pets` : pet.name}. Change it for this visit if you need to.</p>}
     <Check label={`Save these as ${pet.name}'s usual`} checked={f.saveUsual} onCheck={v => set({ ...f, saveUsual: v })} />
 

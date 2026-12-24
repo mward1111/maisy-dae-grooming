@@ -58,3 +58,16 @@ A scheduling app for one grooming shop, running on one device with no monthly co
 ## How it's made (my calls)
 
 TypeScript and Preact, built into a single HTML file, with data in the browser's IndexedDB. Times are stored as shop wall-clock times, so clock changes can't shift them.
+
+## Added December 24: several devices, notifications, tax, month view
+
+Requested by the shop. This replaces "one shop, one device" and the limit on notifications above.
+
+- **Several devices, free.** Each device keeps the full book and works offline. A small server on the shop's own free Cloudflare account passes changes between them. Supabase was ruled out because free projects pause after a week unused.
+- **Privacy (my call).** Everything is encrypted on the device with a key locked by the shop password. The server stores only encrypted records, times of alerts, and device names.
+- **Two people editing at once.** Changes merge field by field. An appointment's time and status move together, so confirming an old time can't confirm a new one. Two offline bookings for the same time are both kept and marked double-booked.
+- **Notifications.** Sent by the server at a set time each day there are texts to send, and optionally before each appointment. They cover the next two weeks after any device was last opened.
+- **Tax.** One rate, added on top, switchable per service and editable per visit. A visit keeps the tax it was given.
+- **Month view.** Visits per day, with the month's finished visits, income and tax.
+- **Updates.** Old data is converted, with the original kept. Five daily copies stay on each device. The app says when a new version is ready.
+- **The app's address doesn't change,** because a new address would hide data already saved.

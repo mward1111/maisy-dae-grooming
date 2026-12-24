@@ -1,10 +1,10 @@
 import { useState } from 'preact/hooks'
-import { canChange, canMove, endOf, move, openTimes, setStatus, warnings } from '../logic/booking'
+import { canChange, canMove, doubleBooked, endOf, move, openTimes, setStatus, taxFor, warnings } from '../logic/booking'
 import { dollars, formatPhone, fullName, getAppt, getClient, getPet, parseDollars, Problem, serviceNames, type Appt } from '../logic/state'
 import { textsToSend } from '../logic/texts'
 import { addDays, dateLabel, dateOf, lengthLabel, stamp, timeLabel, timeOf } from '../logic/time'
 import { Area, attempt, Avatar, Btn, Check, Confirm, Field, KIND_LABEL, Page, say, Tag, TextAction, useData, useNow, useStore, Warn } from './pieces'
-import { NextStep } from './today'
+import { clashWarning, NextStep } from './today'
 
 const BACK: Partial<Record<Appt['status'], [Appt['status'], string]>> = {
   confirmed: ['unconfirmed', 'Undo confirmed'], checked_in: ['confirmed', 'Undo check in'], ready: ['checked_in', 'Undo ready'],
@@ -18,17 +18,17 @@ export function ApptPage({ id }: { id: number }) {
   const set = (to: Appt['status'], tell = true) => attempt(() => store.update(d => setStatus(d, a.id, to, new Date(), tell)))
   const [tell, setTell] = useState(true), back = BACK[a.status]
   return <Page title={pet.name} back={`/day/${dateOf(a.start)}`} sub={`${dateLabel(a.start)}, ${timeLabel(a.start)} to ${timeLabel(endOf(a))}`} action={<Tag status={a.status} />}>
-    <Warn items={warnings(pet, dateOf(a.start))} />
+    <Warn items={[...clashWarning(doubleBooked(s, a)), ...warnings(pet, dateOf(a.start))]} />
     {text && <section class="note"><h2>{KIND_LABEL[text.kind]} {text.by}</h2><p class="wording">{text.body}</p><TextAction item={text} /></section>}
     <NextStep a={a} now={now} />
     <dl>
       <div><dt>Services</dt><dd>{serviceNames(s, a.serviceIds)}</dd></div>
-      <div><dt>Length and price</dt><dd>{lengthLabel(a.minutes)}, {dollars(a.price)}</dd></div>
+      <div><dt>Length and price</dt><dd>{lengthLabel(a.minutes)}, {dollars(a.price)}{a.tax > 0 && ` + ${dollars(a.tax)} tax = ${dollars(a.price + a.tax)}`}</dd></div>
       <div><dt>Client</dt><dd><a href={`#/client/${client.id}`}>{fullName(client)}</a>, <a href={`tel:${client.phone}`}>{formatPhone(client.phone)}</a></dd></div>
       <div><dt>Pet</dt><dd class="who-line"><Avatar pet={pet} /><a href={`#/pet/${pet.id}`}>{pet.name}'s page</a></dd></div>
       {pet.notes && <div><dt>About {pet.name}</dt><dd>{pet.notes}</dd></div>}
     </dl>
-    <Details a={a} key={`${a.id}${a.notes}${a.price}`} />
+    <Details a={a} key={`${a.id}${a.notes}${a.price}${a.tax}`} />
     {canMove(a) && <Move a={a} key={a.start + a.minutes} now={now} />}
     <div class="act">
       {(a.status === 'done' || a.status === 'ready') && pet.active && <a class="btn plain" href={`#/book?pet=${pet.id}&date=${addDays(dateOf(a.start), pet.rebookWeeks * 7)}&time=${timeOf(a.start)}`}>Book next visit</a>}
@@ -41,15 +41,19 @@ export function ApptPage({ id }: { id: number }) {
 }
 
 function Details({ a }: { a: Appt }) {
-  const store = useStore(), [notes, setNotes] = useState(a.notes), [price, setPrice] = useState(dollars(a.price).slice(1))
+  const s = useData(), store = useStore(), pet = getPet(s, a.petId), taxed = s.settings.taxRate > 0 || a.tax > 0
+  const [notes, setNotes] = useState(a.notes), [price, setPrice] = useState(dollars(a.price).slice(1)), [tax, setTax] = useState(dollars(a.tax).slice(1))
+  const newPrice = (v: string) => { setPrice(v); const cents = parseDollars(v); if (cents !== null) setTax(dollars(taxFor(s, cents, a.serviceIds, pet.size)).slice(1)) }
   const save = () => attempt(async () => {
     const cents = parseDollars(price)
     if (cents === null) throw new Problem('Enter the price in dollars, like 65 or 65.50.')
-    await store.update(d => { Object.assign(getAppt(d, a.id), { notes: notes.trim(), price: cents }) })
+    const taxCents = parseDollars(tax)
+    if (taxCents === null) throw new Problem('Enter the tax in dollars, like 5 or 5.36.')
+    await store.update(d => { Object.assign(getAppt(d, a.id), { notes: notes.trim(), price: cents, tax: taxCents }) })
     say('Saved')
   })
   return <details open={!!a.notes}><summary>Notes and price</summary>
-    <Area label="Notes for this visit" value={notes} onText={setNotes} /><Field label="Price ($)" inputMode="decimal" value={price} onText={setPrice} />
+    <Area label="Notes for this visit" value={notes} onText={setNotes} /><div class="pair"><Field label="Price ($)" inputMode="decimal" value={price} onText={newPrice} />{taxed && <Field label="Tax ($)" inputMode="decimal" value={tax} onText={setTax} />}</div>
     <Btn run={save}>Save notes and price</Btn></details>
 }
 

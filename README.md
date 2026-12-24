@@ -1,20 +1,21 @@
 # Maisy Dae Grooming
 
-An appointment book for one grooming shop, on one device. It works offline and has no accounts, monthly fees or server. Clients, pets and appointments are saved only in the browser it runs in.
+An appointment book for one grooming shop. It works offline and has no monthly fees. Clients, pets and appointments are saved on each device. If you connect devices, they stay in step through the shop's own free Cloudflare server, which only ever holds encrypted data.
 
 ## Use it
 
 - **On a phone:** open https://mward1111.github.io/maisy-dae-grooming/ and choose **Add to Home Screen** before entering clients.
 - **On a computer:** open the same address in Chrome, Edge or Safari.
 
-The address holds only the app. Client data stays on the device.
+The address holds only the app, never client data.
 
-To move to another device, save a backup in Settings and restore it there.
+**More devices:** in Settings, Devices, choose *Set up my shop* on the main device, then *Join my shop* on the others.
 
 ## Good to know
 
 - Texts open in the device's messages app and you press send. The app can't tell whether a text went, so it asks.
-- It can't alert you while closed. Settings, Daily reminder makes a repeating calendar event that can.
+- Notifications work with the app closed once a device is connected. On iPhone they need iOS 16.4 or later and the home screen app.
+- If the shop password is forgotten, any connected device can set a new one. If every device is lost too, only a backup file can bring the book back.
 - Starter prices and lengths are placeholders. Set your own in Settings.
 - Save a backup every week, somewhere other than this device.
 
@@ -24,9 +25,19 @@ To move to another device, save a backup in Settings and restore it there.
     npm test               # rules, texts, storage
     npm start              # builds, then http://localhost:4173
     npm run walkthrough    # uses the built app in a browser; needs Playwright
+    npm run deploy-server  # puts server/ on Cloudflare; needs a Cloudflare token
 
 To publish a change, run `npm run build` and commit the contents of `dist` to the `gh-pages` branch. GitHub Pages serves that branch.
 
 `src/logic` has the rules, `src/store.ts` saves, `src/ui` has the screens. To change the icon, replace the files in `static` and `src/maisy.webp`.
 
-If the saved data's shape ever changes, convert older data in `store.ts` and `backup.ts`; people's client books depend on it.
+## Updates must never lose data
+
+- Saved data has a version number (`VERSION` in `src/logic/state.ts`). When its shape changes, raise it and teach `upgrade` the old shape.
+- Never rename the database, change its version, or move the app to another web address. Any of these hides everyone's saved data.
+- `test/version-1.json` is real output from the first release and must keep loading. `test/devices.mjs` updates a browser from that release and checks nothing is lost.
+- The app keeps the old data beside the converted data, plus five daily copies (Settings, Backup).
+
+## The server
+
+`server/` is one Cloudflare Worker with one SQLite Durable Object, which fits the free plan. `ORIGINS` lists the app's address, and the `SETUP_CODE` secret lets the first device claim the shop. Put the server's address in `server/address.txt` before building the app.

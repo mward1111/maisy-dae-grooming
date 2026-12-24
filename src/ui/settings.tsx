@@ -1,16 +1,19 @@
-import { useState } from 'preact/hooks'
+import { useEffect, useState } from 'preact/hooks'
 import { makeBackup, readBackup } from '../logic/backup'
-import { dailyAlarm } from '../logic/ics'
+import { applyTax, parsePercent, percent } from '../logic/booking'
 import { dollars, emptyState, KINDS, markBackedUp, parseDollars, Problem, saveService, SIZES, WORDING, type Kind, type Size } from '../logic/state'
 import { fillWording, PLACEHOLDERS, saveWording } from '../logic/texts'
 import { dateLabel, dayName, dateOf, stamp, validTime } from '../logic/time'
 import { SIZE_LABEL } from './clients'
-import { Area, attempt, Btn, Check, Confirm, Field, go, KIND_LABEL, Page, say, useData, useStore } from './pieces'
+import { Area, attempt, Btn, Check, Confirm, Field, go, KIND_LABEL, Page, say, useData, useStore, useSync } from './pieces'
+import { STATE_WORDS } from './devices'
 
-export const needsInstall = () => /iPhone|iPad|iPod/.test(navigator.userAgent) && !matchMedia('(display-mode: standalone)').matches && !(navigator as any).standalone
+declare const BUILD: string
+
+export const needsInstall = () => (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)) && !matchMedia('(display-mode: standalone)').matches && !(navigator as any).standalone
 
 /** Shares the file on phones, where downloads are easy to lose, and downloads it elsewhere. False if the person backed out. */
-async function saveFile(name: string, type: string, text: string): Promise<boolean> {
+export async function saveFile(name: string, type: string, text: string): Promise<boolean> {
   const file = new File([text], name, { type })
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file] }); return true } catch (e) { if ((e as Error).name === 'AbortError') return false }
@@ -22,12 +25,31 @@ async function saveFile(name: string, type: string, text: string): Promise<boole
 }
 
 export function Settings() {
-  const s = useData()
+  const s = useData(), sync = useSync(), a = s.settings.alerts
   return <Page title="Settings">
     <ul class="list">{([['shop', 'Shop and hours', s.settings.shopName], ['services', 'Services, prices and times', `${s.services.filter(x => x.active).length} services`],
-      ['wording', 'Text wording', 'What each text says'], ['alarm', 'Daily reminder', 'Have your phone remind you to check texts'],
+      ['tax', 'Tax', s.settings.taxRate ? `${percent(s.settings.taxRate)}% added to taxable services` : 'No tax added'],
+      ['wording', 'Text wording', 'What each text says'], ['devices', 'Devices', STATE_WORDS[sync.status.state]],
+      ['notifications', 'Notifications', [a.texts && 'Texts to send', a.before > 0 && 'Upcoming appointments'].filter(Boolean).join(', ') || 'Off'],
       ['backup', 'Backup', s.settings.lastBackup ? `Last saved ${dateLabel(s.settings.lastBackup)}` : 'Not backed up yet']] as const).map(([p, t, d]) =>
       <li><a class="item" href={`#/settings/${p}`}><span><b>{t}</b><span>{d}</span></span></a></li>)}</ul>
+    <p class="hint">Version {BUILD}</p>
+  </Page>
+}
+
+export function Tax() {
+  const s = useData(), store = useStore(), [rate, setRate] = useState(percent(s.settings.taxRate)), [upcoming, setUpcoming] = useState(true)
+  const save = () => attempt(async () => {
+    const taxRate = parsePercent(rate)
+    if (taxRate === null) throw new Problem('Enter the rate as a percent, like 8.25. Use 0 for no tax.')
+    await store.update(d => { d.settings.taxRate = taxRate; if (upcoming) applyTax(d, new Date()) })
+    say('Tax saved'); go('/settings')
+  })
+  return <Page title="Tax" back="/settings">
+    <Field label="Tax rate (%)" inputMode="decimal" hint="Added on top of your prices. Use 0 for no tax. Not sure of your rate, or whether grooming is taxed? Check your state's tax website." value={rate} onText={setRate} />
+    <Check label="Also update upcoming visits already booked" checked={upcoming} onCheck={setUpcoming} />
+    <p class="hint">Finished visits keep the tax they had. To leave one service untaxed, open it in Services. You can also change the tax on any single visit.</p>
+    <Btn kind="main" class="wide" run={save}>Save tax</Btn>
   </Page>
 }
 
@@ -84,6 +106,7 @@ export function ServiceForm({ id }: { id?: number }) {
       <Field label="Price ($)" inputMode="decimal" value={f.sizes[z].price} onText={v => size(z, { price: v })} />
       <Field label="Minutes" type="number" inputMode="numeric" min="5" max="600" step="5" value={f.sizes[z].minutes} onText={v => size(z, { minutes: v })} /></div></fieldset>)}
     <Field label="Extra minutes for long, curly or double coats" type="number" inputMode="numeric" min="0" max="600" step="5" value={f.coatExtra} onText={v => set({ ...f, coatExtra: v })} />
+    <Check label="Charge tax on this service" checked={f.taxable} onCheck={v => set({ ...f, taxable: v })} />
     <Check label="Offer this service when booking" checked={f.active} onCheck={v => set({ ...f, active: v })} />
     <Btn kind="main" class="wide" run={save}>Save service</Btn>
   </Page>
@@ -101,41 +124,32 @@ export function Wording() {
   </Page>
 }
 
-export function Alarm() {
-  const s = useData(), [time, set] = useState('08:30')
-  const add = () => attempt(async () => {
-    if (!validTime(time)) throw new Problem('Pick a time.')
-    if (await saveFile('daily-texts.ics', 'text/calendar', dailyAlarm(s.settings.shopName, time, new Date()))) say('Open the file to add it to your calendar')
-  })
-  return <Page title="Daily reminder" back="/settings">
-    <p>This app can't alert you while it's closed. Your phone's calendar can: this adds a daily event with an alert that reminds you to open the app and check for texts.</p>
-    <Field label="Remind me at" type="time" value={time} onText={set} />
-    <Btn kind="main" class="wide" run={add}>Add to my calendar</Btn>
-    <p class="hint">To stop or change it, delete the event in your calendar. A repeating alarm in your clock app works too.</p>
-  </Page>
-}
-
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`
 export function RestoreButton({ label = 'Restore from a backup' }) {
-  const store = useStore(), [found, set] = useState<ReturnType<typeof readBackup> | null>(null)
+  const store = useStore(), sync = useSync(), [found, set] = useState<ReturnType<typeof readBackup> | null>(null)
   const pick = (file?: File) => file && attempt(async () => set(readBackup(await file.text())))
-  if (found) return <div class="confirm"><p>This backup has {count(found.state.clients.length, 'client')} and {count(found.state.appts.length, 'visit')}. Restoring it replaces everything on this device now.</p>
+  if (found) return <div class="confirm"><p>This backup has {count(found.state.clients.length, 'client')} and {count(found.state.appts.length, 'visit')}. Restoring it replaces everything on {sync.connected ? 'all your devices' : 'this device'}.</p>
     <div class="act"><Btn kind="danger" run={() => attempt(async () => { await store.replace(found); say('Backup restored'); go('/') })}>Replace with this backup</Btn><Btn onClick={() => set(null)}>Keep what I have</Btn></div></div>
   return <label class="btn plain">{label}<input class="hidden" type="file" accept=".json,application/json" onChange={e => { pick(e.currentTarget.files?.[0]); e.currentTarget.value = '' }} /></label>
 }
 
 export function Backup() {
-  const s = useData(), store = useStore()
+  const s = useData(), store = useStore(), sync = useSync(), [copies, setCopies] = useState<string[]>([])
+  useEffect(() => { store.copies().then(setCopies) }, [])
   const save = () => attempt(async () => {
+    for (const p of store.state.pets) if (p.photo) await sync.photo(p.photo)
     const now = new Date(), text = makeBackup(store.state, await store.photos(), now)
     if (!(await saveFile(`maisy-dae-backup-${dateOf(stamp(now))}.json`, 'application/json', text))) return
     await store.update(d => markBackedUp(d, now)); say('Check that the file saved')
   })
   return <Page title="Backup" back="/settings" sub={s.settings.lastBackup ? `Last saved ${dateLabel(s.settings.lastBackup)}` : 'Not backed up yet'}>
-    <p>Your clients and appointments exist only on this device. If it's lost, broken or has its browser data cleared, a backup is the only way to get them back.</p>
+    <p>{sync.connected ? "Your book is on every connected device and, locked, on your shop's server. A backup file protects you if something is deleted by mistake everywhere." : "Your clients and appointments exist only on this device. If it's lost, broken or has its browser data cleared, a backup is the only way to get them back."}</p>
     <p>Save the file somewhere else, such as iCloud Drive, Google Drive or an email to yourself. It holds client phone numbers, so keep it private.</p>
     <Btn kind="main" class="wide" run={save}>Save a backup</Btn>
     <hr /><RestoreButton />
+    {copies.length > 0 && <><h2>Automatic copies</h2>
+      <p class="hint">The app keeps one copy a day on this device for the last five days it was opened, in case of a mistake or a bad update.</p>
+      {copies.map(d => <Confirm key={d} label={`Go back to ${dateLabel(d)}`} question={`Put ${sync.connected ? 'all your devices' : 'this device'} back to how things were on ${dateLabel(d)}? Changes since then are lost.`} yes="Go back" run={() => attempt(async () => { await store.restoreCopy(d); say(`Back to ${dateLabel(d)}`); go('/') })} />)}</>}
   </Page>
 }
 

@@ -71,7 +71,22 @@ for (const [name, viewport] of [['phone', { width: 360, height: 780 }], ['comput
   await visit('#/settings/services'); await tap('Add service', 'link'); await p.getByLabel('Service name').fill('Blueberry facial')
   for (let i = 0; i < 4; i++) await p.getByLabel('Price ($)').nth(i).fill('12'); await check(); await tap('Save service'); await see('Blueberry facial')
   await visit('#/settings/wording'); await p.getByLabel('Ready for pickup').fill('{pett} is ready'); await tap('Save wording'); await see("{pett} isn't a word")
-  await visit('#/settings/alarm'); let dl = p.waitForEvent('download'); await tap('Add to my calendar'); assert.match(readFileSync(await (await dl).path(), 'utf8'), /DTSTART:20270113T083000/)
+  await visit('#/settings/notifications'); await p.getByText('Use a calendar reminder instead').click(); let dl = p.waitForEvent('download'); await tap('Add to my calendar'); assert.match(readFileSync(await (await dl).path(), 'utf8'), /DTSTART:20270113T083000/)
+
+  // Tax: upcoming visits change, finished ones don't, and one visit can differ
+  await visit('#/settings/tax'); await p.getByLabel('Tax rate (%)').fill('8.25'); await check(); await tap('Save tax'); await see('8.25% added')
+  await visit('#/'); await see('1 pet, $99.50')
+  await visit('#/clients'); await p.locator('.item').click(); await p.locator('.item').click(); await tap('Book Bella', 'link')
+  assert.equal(await p.getByLabel('Tax ($)').inputValue(), '8.21'); await see('$107.71')
+  await p.getByLabel('Price ($)').fill('100'); assert.equal(await p.getByLabel('Tax ($)').inputValue(), '8.25')
+  await p.getByLabel('Day', { exact: true }).fill('2027-01-20'); await p.getByLabel('2:00 PM', { exact: true }).check(); await check(); await tap('Book Bella'); await see('$100 + $8.25 tax = $108.25')
+  await p.getByText('Notes and price', { exact: true }).click(); await p.getByLabel('Tax ($)').fill('0'); await tap('Save notes and price'); await p.getByText('2 hr 30 min, $100', { exact: true }).waitFor(); await check()
+
+  // Month view
+  await visit('#/week'); await tap('Month', 'link'); await p.getByRole('heading', { name: 'January 2027' }).waitFor(); await see('Picked up this month'); await see('$99.50'); await check()
+  await p.getByRole('link', { name: 'Wed Jan 20, 1 visit, some unconfirmed' }).click(); await see('Bella'); await p.getByRole('heading', { name: 'Wed Jan 20' }).waitFor()
+  await visit('#/month/2027-12'); await tap('Next month', 'link'); await p.getByRole('heading', { name: 'January 2028' }).waitFor()
+  await visit('#/day/2027-01-20'); await p.locator('.who').click(); await tap('Cancel appointment'); await p.getByText('Then let Dana know').click(); await p.locator('.confirm').getByRole('button', { name: 'Cancel appointment' }).click(); await p.locator('.tag.cancelled').waitFor()
 
   // Photo, backup, wipe, restore
   await visit('#/clients'); await p.locator('.item').click(); await p.locator('.item').click()
@@ -81,7 +96,7 @@ for (const [name, viewport] of [['phone', { width: 360, height: 780 }], ['comput
   await see('Last saved Tue Jan 12')
   await visit('#/clients'); await p.locator('.item').click(); await tap('Delete client'); await check(); await tap('Delete everything'); await see('No clients yet')
   await visit('#/settings/backup'); writeFileSync(file + '.bad', '{"hello":1}'); await p.locator('input[type=file]').setInputFiles({ name: 'x.json', mimeType: 'application/json', buffer: readFileSync(file + '.bad') }); await see("isn't a backup")
-  await p.locator('input[type=file]').setInputFiles(file); await see('This backup has 1 client and 2 visits'); assert.equal(await p.locator('.toast.bad').count(), 0); await check(); await tap('Replace with this backup'); await see('Backup restored'); await p.locator('img.photo').waitFor()
+  await p.locator('input[type=file]').setInputFiles(file); await see('This backup has 1 client and 3 visits'); assert.equal(await p.locator('.toast.bad').count(), 0); await check(); await tap('Replace with this backup'); await see('Backup restored'); await p.locator('img.photo').waitFor()
 
   // Six weeks on: due back. Then a dead link, an inactive pet, and no internet
   await p.clock.setSystemTime(new Date('2027-02-20T09:00:00')); await visit('#/texts'); await p.reload(); await see('Hi Dana, Bella is due for a groom'); await check()

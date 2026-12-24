@@ -107,6 +107,26 @@ test('strangers are kept out', async () => {
   const other = await fetch(server + '/shop', { headers: { origin: 'https://evil.example' } })
   expect(other.headers.get('access-control-allow-origin')).toBeNull()
 })
+test('a join cut off halfway never overwrites the shop', async () => {
+  const a = await device(true), b = await device(), real = globalThis.fetch
+  await a.sync.setup('DAISY123', PASSWORD, 'Phone')
+  let calls = 0
+  globalThis.fetch = (u, i) => String(u).endsWith('/sync') && ++calls === 2 ? Promise.reject(new TypeError('cut')) : real(u, i)
+  await expect(b.sync.join(PASSWORD, 'iPad')).rejects.toThrow("Can't reach")
+  globalThis.fetch = real
+  await b.sync.run(); await a.sync.run()
+  for (const d of [a, b]) { expect(names(d)).toEqual(['Dana', 'Sam']); expect(d.store.state.settings.shopName).toBe('Paws'); expect(d.store.state.services).toHaveLength(2) }
+})
+test('setup cut off halfway: joining from the same device keeps its book', async () => {
+  const a = await device(true), real = globalThis.fetch
+  globalThis.fetch = async (u, i) => { const r = await real(u, i); if (String(u).endsWith('/setup')) throw new TypeError('cut'); return r }
+  await expect(a.sync.setup('DAISY123', PASSWORD, 'Phone')).rejects.toThrow("Can't reach")
+  globalThis.fetch = real
+  await a.sync.join(PASSWORD, 'Phone')
+  expect(names(a)).toEqual(['Dana', 'Sam'])
+  const b = await device(); await b.sync.join(PASSWORD, 'iPad')
+  expect(names(b)).toEqual(['Dana', 'Sam'])
+})
 test('joining keeps a copy of what was on the device', async () => {
   const a = await device(true); await a.sync.setup('DAISY123', PASSWORD, 'Phone')
   const b = await device(); await b.store.update(s => saveClient(s, eve))

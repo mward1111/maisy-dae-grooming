@@ -7,7 +7,8 @@
     "build": "node build.mjs",
     "start": "node build.mjs --serve",
     "test": "tsc && vitest run",
-    "walkthrough": "node build.mjs && node test/walkthrough.mjs"
+    "walkthrough": "node test/walkthrough.mjs && node test/devices.mjs",
+    "deploy-server": "wrangler deploy -c server/wrangler.jsonc"
   },
   "dependencies": {
     "preact": "^11.3.0"

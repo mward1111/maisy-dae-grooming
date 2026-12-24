@@ -30,3 +30,5 @@ export const lengthLabel = (min: number) => {
 export const validDate = (s: string) =>
   /^\d{4}-\d\d-\d\d$/.test(s) && !isNaN(parse(s).getTime()) && dateOf(iso(parse(s))) === s
 export const validTime = (s: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(s)
+export const monthName = (month: string) =>
+  `${['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`

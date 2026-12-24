@@ -1,8 +1,9 @@
-import { apptsOn, canChange, setStatus, warnings } from '../logic/booking'
+import { apptsOn, canChange, doubleBooked, setStatus, warnings } from '../logic/booking'
+import type { Warning } from '../logic/booking'
 import { dollars, fullName, getClient, getPet, serviceNames, type Appt } from '../logic/state'
 import { logText, textLink, textsToSend, writeText } from '../logic/texts'
 import { addDays, dateLabel, dateOf, daysBetween, lengthLabel, stamp, timeLabel, validDate, weekday } from '../logic/time'
-import { apptLink, attempt, Avatar, Btn, Empty, Page, Tag, TextAction, useData, useNow, useStore, Warn } from './pieces'
+import { apptLink, attempt, Avatar, Btn, Empty, Page, Tag, TextAction, useData, useNow, useStore, useSync, Warn } from './pieces'
 
 const dayWord = (date: string, today: string) => ({ '-1': 'Yesterday', 0: 'Today', 1: 'Tomorrow' })[daysBetween(today, date)] ?? dateLabel(date)
 
@@ -10,8 +11,8 @@ export function Today({ date }: { date?: string }) {
   const s = useData(), now = useNow(), today = dateOf(stamp(now))
   const day = date && validDate(date) ? date : today
   const list = apptsOn(s, day), live = list.filter(a => a.status !== 'cancelled' && a.status !== 'no_show')
-  const waiting = textsToSend(s, now).length, word = dayWord(day, today)
-  return <Page title={word} sub={<>{word !== dateLabel(day) && <>{dateLabel(day)}. </>}{live.length ? `${live.length} ${live.length === 1 ? 'pet' : 'pets'}, ${dollars(live.reduce((n, a) => n + a.price, 0))}` : 'Nothing booked'}</>}
+  const waiting = textsToSend(s, now).length, word = dayWord(day, today), tax = live.reduce((n, a) => n + a.tax, 0)
+  return <Page title={word} sub={<>{word !== dateLabel(day) && <>{dateLabel(day)}. </>}{live.length ? `${live.length} ${live.length === 1 ? 'pet' : 'pets'}, ${dollars(live.reduce((n, a) => n + a.price, 0))}${tax ? ` + ${dollars(tax)} tax` : ''}` : 'Nothing booked'}</>}
     action={<a class="btn main" href={`#/book?date=${day < today ? today : day}`}>Book</a>}>
     <nav class="days" aria-label="Change day">
       <a class="btn plain" href={`#/day/${addDays(day, -1)}`}>Previous day</a>
@@ -26,6 +27,8 @@ export function Today({ date }: { date?: string }) {
   </Page>
 }
 
+export const clashWarning = (yes: boolean): Warning[] => yes ? [{ level: 'danger', text: 'Double-booked. Move one of these visits.' }] : []
+
 function Row({ a, now }: { a: Appt; now: Date }) {
   const s = useData(), pet = getPet(s, a.petId), client = getClient(s, pet.clientId)
   return <li class={`row ${a.status}`}>
@@ -35,7 +38,7 @@ function Row({ a, now }: { a: Appt; now: Date }) {
       <span><b>{pet.name}</b><span class="what">{serviceNames(s, a.serviceIds)}, {lengthLabel(a.minutes)}</span><span class="owner">{fullName(client)}</span></span>
     </a>
     <Tag status={a.status} />
-    <Warn items={warnings(pet, dateOf(a.start)).filter(w => w.level === 'danger')} />
+    <Warn items={[...clashWarning(doubleBooked(s, a)), ...warnings(pet, dateOf(a.start)).filter(w => w.level === 'danger')]} />
     <NextStep a={a} now={now} />
   </li>
 }
@@ -65,7 +68,7 @@ export function NextStep({ a, now }: { a: Appt; now: Date }) {
 }
 
 function BackupNudge({ now }: { now: Date }) {
-  const s = useData(), last = s.settings.lastBackup
-  if (s.sample || !s.clients.length || (last && daysBetween(last, stamp(now)) < 7)) return null
+  const s = useData(), sync = useSync(), last = s.settings.lastBackup
+  if (sync.connected || s.sample || !s.clients.length || (last && daysBetween(last, stamp(now)) < 7)) return null
   return <a class="banner" href="#/settings/backup"><b>{last ? `Last backup: ${dateLabel(last)}` : 'No backup yet'}</b><span>Back up</span></a>
 }

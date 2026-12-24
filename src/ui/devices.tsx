@@ -1,0 +1,126 @@
+import { useEffect, useState } from 'preact/hooks'
+import type { Device, Sync } from '../sync'
+import { dailyAlarm } from '../logic/ics'
+import { shortDate, stamp, timeLabel, validTime } from '../logic/time'
+import { Problem } from '../logic/state'
+import type { Store } from '../store'
+import { attempt, Btn, Check, Confirm, Field, go, Page, Pick, say, useData, useStore, useSync } from './pieces'
+import { needsInstall, saveFile } from './settings'
+
+declare const SERVER: string
+
+export const STATE_WORDS = {
+  off: 'Only this device', syncing: 'Syncing', ok: 'Up to date', offline: "Offline. Changes will sync when you're back online",
+  'signed-out': 'This device was signed out', update: 'Update the app to keep syncing',
+}
+const thisDevice = () => /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? 'iPad'
+  : /Android/.test(navigator.userAgent) ? 'Android phone' : /Mac/.test(navigator.userAgent) ? 'Mac' : /Windows/.test(navigator.userAgent) ? 'Windows computer' : 'Computer'
+
+export function JoinForm() {
+  const sync = useSync(), s = useData(), [f, set] = useState({ password: '', name: thisDevice(), show: false })
+  return <>
+    <Field label="Shop password" type={f.show ? 'text' : 'password'} value={f.password} onText={v => set({ ...f, password: v })} />
+    <Check label="Show password" checked={f.show} onCheck={v => set({ ...f, show: v })} />
+    <Field label="Name for this device" value={f.name} onText={v => set({ ...f, name: v })} />
+    {s.clients.length > 0 && !s.sample && <p class="banner">This device's {s.clients.length === 1 ? 'client' : `${s.clients.length} clients`} will be replaced by your shop's. A copy stays in Settings, Backup.</p>}
+    <Btn kind="main" class="wide" run={() => attempt(async () => { await sync.join(f.password, f.name); say("Connected. This device has your shop's book."); go('/') })}>Join my shop</Btn>
+  </>
+}
+function SetupForm() {
+  const sync = useSync(), s = useData(), [f, set] = useState({ code: '', password: '', again: '', name: thisDevice(), show: false })
+  if (s.sample) return <p>Clear the sample data first, using the button at the top. Then set up your shop here.</p>
+  const type = f.show ? 'text' : 'password'
+  return <>
+    <p>Use the device that has your real clients. Its book becomes the shop's.</p>
+    <Field label="Setup code" value={f.code} onText={v => set({ ...f, code: v })} />
+    <Field label="Choose a shop password" type={type} hint="At least 10 characters. A few random words work well. You'll type it once on each device." value={f.password} onText={v => set({ ...f, password: v })} />
+    <Field label="Type it again" type={type} value={f.again} onText={v => set({ ...f, again: v })} />
+    <Check label="Show password" checked={f.show} onCheck={v => set({ ...f, show: v })} />
+    <Field label="Name for this device" value={f.name} onText={v => set({ ...f, name: v })} />
+    <p><b>Write the password down.</b> It locks your client list, so nobody can look it up for you.</p>
+    <Btn kind="main" class="wide" run={() => attempt(async () => {
+      if (f.password !== f.again) throw new Problem("The two passwords don't match.")
+      await sync.setup(f.code, f.password, f.name); say('Your shop is set up')
+    })}>Set up my shop</Btn>
+  </>
+}
+
+export function Devices() {
+  const sync = useSync(), [list, setList] = useState<Device[]>(), [mode, setMode] = useState<'setup' | 'join'>(), [pw, setPw] = useState({ a: '', b: '' })
+  const load = () => attempt(async () => setList(await sync.devices()))
+  useEffect(() => { if (sync.connected && navigator.onLine) load() }, [sync.connected])
+  if (!SERVER) return <Page title="Devices" back="/settings"><p>Sharing between devices isn't switched on yet. The shop's free server has to be set up first.</p></Page>
+  if (!sync.connected || sync.status.state === 'signed-out') return <Page title="Devices" back="/settings" sub={STATE_WORDS[sync.status.state]}>
+    <p>See and change the same book on several phones, tablets and computers. It's free, and client details are locked with your password before they leave this device.</p>
+    <div class="act"><Btn kind={mode === 'join' ? 'plain' : 'main'} aria-expanded={mode === 'setup'} onClick={() => setMode('setup')}>Set up my shop</Btn><Btn kind={mode === 'setup' ? 'plain' : 'main'} aria-expanded={mode === 'join'} onClick={() => setMode('join')}>Join my shop</Btn></div>
+    {mode === 'setup' && <SetupForm />}{mode === 'join' && <JoinForm />}
+  </Page>
+  return <Page title="Devices" back="/settings" sub={STATE_WORDS[sync.status.state]} action={<Btn run={() => sync.run()}>Sync now</Btn>}>
+    <ul class="queue">{list?.map(d => <li key={d.id}><div class="queue-head"><span><b>{d.name}{d.me && ' (this one)'}</b><span>Last used {shortDate(stamp(new Date(d.seen)))}{d.push ? '. Gets notifications' : ''}</span></span></div>
+      {!d.me && <Confirm label="Sign out" question={`Sign out ${d.name}? It stops getting updates but keeps what it already has.`} yes="Sign out" run={() => attempt(async () => { await sync.removeDevice(d.id); await load() })} />}</li>)}</ul>
+    <p class="hint">To add a device, open the app there, go to Settings, Devices, and choose Join my shop.</p>
+    <details><summary>Change the shop password</summary>
+      <Field label="New password" type="password" value={pw.a} onText={v => setPw({ ...pw, a: v })} /><Field label="Type it again" type="password" value={pw.b} onText={v => setPw({ ...pw, b: v })} />
+      <Btn run={() => attempt(async () => { if (pw.a !== pw.b) throw new Problem("The two passwords don't match."); await sync.changePassword(pw.a); setPw({ a: '', b: '' }); say('Password changed. Devices already connected stay connected.') })}>Change password</Btn></details>
+    <hr />
+    <Confirm label="Stop syncing this device" question="This device keeps its copy of the book, but stops sending and getting changes." yes="Stop syncing" run={() => attempt(() => sync.leave())} />
+  </Page>
+}
+
+/** Phones sometimes replace a subscription; this keeps the server's copy current. */
+export async function refreshPush(store: Store, sync: Sync) {
+  if (!sync.connected || !(await store.get('push')) || !('Notification' in window) || Notification.permission !== 'granted') return
+  await subscribe(store, sync)
+}
+async function subscribe(store: Store, sync: Sync) {
+  const { key, on } = await sync.pushKey(), reg = await navigator.serviceWorker.ready
+  const sub = await reg.pushManager.getSubscription() ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)) })
+  if (!on || (await store.get('push')) !== sub.endpoint) { await sync.setPush(sub.toJSON()); await store.set('push', sub.endpoint) }
+}
+
+export function Notifications() {
+  const s = useData(), store = useStore(), sync = useSync(), a = s.settings.alerts
+  const can = 'Notification' in window && 'PushManager' in window && 'serviceWorker' in navigator
+  const [on, setOn] = useState(false), [denied, setDenied] = useState(can && Notification.permission === 'denied')
+  useEffect(() => { store.get('push').then(e => setOn(!!e && can && Notification.permission === 'granted')) }, [])
+  const save = (v: Partial<typeof a>) => attempt(() => store.update(d => { Object.assign(d.settings.alerts, v) }))
+  const turnOn = () => attempt(async () => {
+    // Asked first: phones only allow the question straight after a tap.
+    const answer = await Notification.requestPermission()
+    setDenied(answer === 'denied')
+    if (answer !== 'granted') throw new Problem('Notifications are blocked on this device.')
+    await subscribe(store, sync); setOn(true); say('Notifications are on')
+  })
+  const turnOff = () => attempt(async () => {
+    await sync.setPush(null)
+    await (await (await navigator.serviceWorker.ready).pushManager.getSubscription())?.unsubscribe()
+    await store.set('push', undefined); setOn(false); say('Notifications are off on this device')
+  })
+  return <Page title="Notifications" back="/settings">
+    {needsInstall() ? <p>On iPhone and iPad, notifications only work from the home screen app. Tap Share, then Add to Home Screen, open it from there, and come back to this page.</p>
+      : !can ? <p>This browser can't show notifications. Try Chrome, Edge or Safari.</p>
+      : !sync.connected ? <><p>Your phone can alert you even when the app is closed. The alerts come from your shop's free server, so connect this device first.</p><a class="btn main" href="#/settings/devices">Connect this device</a></>
+      : <>
+        <h2>This device</h2>
+        {denied ? <p>Notifications are blocked. On iPhone, open the Settings app, then Notifications, then Maisy Dae, and turn on Allow Notifications. Then come back here.</p> : null}
+        <div class="act">{on ? <><Btn kind="main" run={() => attempt(async () => { await sync.testPush(); say('Sent. It should appear in a few seconds.') })}>Send a test</Btn><Btn run={turnOff}>Turn off</Btn></> : !denied && <Btn kind="main" run={turnOn}>Turn on notifications</Btn>}</div>
+        <h2>What to notify about</h2>
+        <Check label="Texts to send, each morning there are some" checked={a.texts} onCheck={v => save({ texts: v })} />
+        {a.texts && <Field label="At" type="time" value={a.textsTime} onText={v => { if (validTime(v)) save({ textsTime: v }) }} />}
+        <Pick label="Before each appointment" value={String(a.before)} options={[['0', 'No alert'], ['10', '10 minutes before'], ['15', '15 minutes before'], ['30', '30 minutes before'], ['60', '1 hour before']]} onPick={v => save({ before: Number(v) })} />
+        <p class="hint">These choices apply to every device that has notifications on. They cover the next two weeks, so open the app at least that often.</p>
+      </>}
+    <hr /><Alarm />
+  </Page>
+}
+
+function Alarm() {
+  const s = useData(), [time, set] = useState('08:30')
+  const add = () => attempt(async () => {
+    if (!validTime(time)) throw new Problem('Pick a time.')
+    if (await saveFile('daily-texts.ics', 'text/calendar', dailyAlarm(s.settings.shopName, time, new Date()))) say('Open the file to add it to your calendar')
+  })
+  return <details><summary>Use a calendar reminder instead</summary>
+    <p>This adds a daily event at {validTime(time) ? timeLabel(time) : 'your chosen time'} to your phone's calendar. It rings every day, whether or not there are texts to send.</p>
+    <Field label="Remind me at" type="time" value={time} onText={set} /><Btn run={add}>Add to my calendar</Btn></details>
+}

@@ -71,7 +71,7 @@ export function PetPage({ id }: { id: number }) {
     {p.usual && <Btn run={() => attempt(() => store.update(d => { delete getPet(d, id).usual }))}>Clear usual</Btn>}
     <h2>Visits</h2>
     {!visits.length && <p class="hint">None yet.</p>}
-    <ul class="list">{visits.map(a => <li key={a.id}><a class="item" href={apptLink(a)}><span><b>{dateLabel(a.start)}, {a.start.slice(0, 4)} at {timeLabel(a.start)}</b><span>{serviceNames(s, a.serviceIds)}, {lengthLabel(a.minutes)}, {dollars(a.price)}. {STATUS[a.status]}{a.notes && `. ${a.notes}`}</span></span></a></li>)}</ul>
+    <ul class="list">{visits.map(a => <li key={a.id}><a class="item" href={apptLink(a)}><span><b>{dateLabel(a.start)}, {a.start.slice(0, 4)} at {timeLabel(a.start)}</b><span>{serviceNames(s, a.serviceIds)}, {lengthLabel(a.minutes)}, {dollars(a.price + a.tax)}. {STATUS[a.status]}{a.notes && `. ${a.notes}`}</span></span></a></li>)}</ul>
     <hr />
     {p.active ? <Confirm label="Mark inactive" question={`Use this if ${p.name} has died or moved away. Future appointments are cancelled, and nobody is asked to text about ${p.name} again.`} yes="Mark inactive" run={() => attempt(() => store.update(d => deactivatePet(d, id, new Date())))} />
       : <Btn run={() => attempt(() => store.update(d => { getPet(d, id).active = true }))}>Make active again</Btn>}

@@ -102,7 +102,23 @@ details { border-bottom: 1px solid var(--line); padding: 4px 0; } summary { min-
 /* Maisy rests her paws on the card. */
 .maisy { display: block; width: 190px; margin: 0 auto -1px; } .menu img { display: none; } .welcome-in { width: 100%; max-width: 440px; padding: 28px 24px; border-radius: 18px; background: var(--white); color: var(--ink); } .welcome h1 { font-size: 2.6rem; margin-bottom: 12px; color: var(--teal-deep); } .welcome .install { border-radius: var(--r); margin-bottom: 14px; } .welcome-in > label { margin-top: 8px; width: 100%; }
 
+.views { display: flex; flex: none; border: 1.5px solid var(--ink); border-radius: var(--r); overflow: hidden; background: var(--white); } .views a { display: grid; place-items: center; min-height: 44px; padding: 0 14px; color: var(--ink); font-weight: 600; text-decoration: none; } .views a[aria-current] { background: var(--ink); color: var(--white); }
+.month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border: 1px solid var(--line); border-width: 1px 0 0 1px; }
+.dow { padding: 6px 0; font-size: .85rem; font-weight: 600; text-align: center; color: var(--soft); border: 1px solid var(--line); border-width: 0 1px 1px 0; }
+.cell { display: grid; align-content: start; justify-items: center; gap: 5px; min-height: 68px; padding: 6px 2px; color: var(--ink); text-decoration: none; border: 1px solid var(--line); border-width: 0 1px 1px 0; }
+.cell .num { display: grid; place-items: center; min-width: 28px; height: 28px; border-radius: 14px; font-weight: 600; } .cell.is-today .num { background: var(--ink); color: var(--white); }
+.cell.closed { background: #f3f6f6; } .cell.other .num { color: #6d7b80; font-weight: 400; }
+.many { display: grid; place-items: center; min-width: 28px; height: 24px; padding: 0 6px; border-radius: 12px; background: var(--aqua); font-size: .92rem; font-weight: 700; } .many.waiting { background: var(--white); outline: 1.5px dashed var(--soft); outline-offset: -1.5px; }
+.who-list { display: none; } .totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 0 16px; } .totals dd { font: 700 1.25rem var(--head); }
+.sum { align-self: end; margin: 0 0 8px; min-height: 48px; display: flex; align-items: center; gap: 8px; } .sum b { font: 700 1.35rem var(--head); }
+.notice .btn, .sample-note .btn { flex: none; } .key .wide-only { display: none; }
+.notice { order: 1; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 16px; background: var(--ink); color: var(--white); font-weight: 600; }
+
 @media (min-width: 900px) {
+  .month .cell { min-height: 118px; justify-items: stretch; padding: 6px 8px; } .month .num { justify-self: start; } .month .many { display: none; }
+  .month .who-list { display: grid; gap: 3px; font-size: .88rem; } .who-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .who-list .unconfirmed { font-style: normal; text-decoration: underline dashed; text-underline-offset: 3px; } .who-list .done { color: var(--soft); }
+  .key .wide-only { display: inline; } .key .phone-only { display: none; }
+  main:has(.month) { max-width: 1112px; } .top:has(+ main .month) .top-in { max-width: 1080px; }
   .app { padding: 0 0 0 120px; } .menu { inset: 0 auto 0 0; width: 120px; grid-template-columns: 1fr; align-content: start; border: 0; border-right: 1px solid var(--line); padding-top: 16px; } .menu a { min-height: 84px; } .menu img { display: block; width: 72px; height: 72px; margin: 0 auto 8px; border-radius: 18px; }
   .row { grid-template-columns: 100px minmax(0, 1fr) auto auto; } .row > time { grid-row: 1; } .row .who { grid-column: 2; } .row > .tag { grid-column: 3; } .row .act { grid-column: 4; margin: 0; } .row .act + .act { grid-column: 2 / -1; } .row .warn { grid-column: 2 / -1; grid-row: 2; justify-self: start; }
   .row.ready .act { grid-column: 2 / -1; }

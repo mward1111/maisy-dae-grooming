@@ -103,7 +103,12 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
     report({ ...status, state: 'syncing' })
     try {
       const lock = typeof navigator === 'undefined' || !navigator.locks ? null : navigator.locks
-      const work = async () => { await round(joining); await photos(); await alerts() }
+      const work = async () => {
+        // Remembered on the device, so an interrupted join can't send this device's defaults.
+        await round(joining || !!(await store.get('joining')))
+        await store.set('joining', undefined)
+        await photos(); await alerts()
+      }
       await (lock && !opts.now ? lock.request('sync', work) : work())
       report(conn ? { state: 'ok', at: Date.now() } : { state: 'off' })
     } catch (e) {
@@ -146,10 +151,15 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
       const { auth, unlock } = await fromPassword(password, salt, opts.rounds)
       const { token, wrapped } = await call('/join', 'POST', { auth, name }, undefined)
       const key = await open(unlock, 'shop key', wrapped)
+      const c = { server, token, key }
+      // Setup was interrupted before anything was sent: this device carries on with its own book.
+      const first = await call('/sync', 'POST', { version: VERSION, since: 0, changes: [] }, c)
+      if (!first.records.length && !store.state.sample && store.state.clients.length) { await connect(c); await run(); return }
       if (store.state.clients.length && !store.state.sample) await store.set('copy:' + dateOf(stamp(now())), store.state)
       const blank = emptyState()
       await store.replace({ state: { ...blank, ready: true, services: [] }, photos: {} })
-      await connect({ server, token, key })
+      await store.set('joining', true)
+      await connect(c)
       await run(true)
     }),
     /** Stops syncing. The book stays on this device. */
