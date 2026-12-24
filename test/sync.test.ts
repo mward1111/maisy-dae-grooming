@@ -140,12 +140,50 @@ test('setup cut off halfway: joining from the same device keeps its book', async
   const b = await device(); await b.sync.join(PASSWORD, 'iPad')
   expect(names(b)).toEqual(['Dana', 'Sam'])
 })
-test('joining keeps a copy of what was on the device', async () => {
+test('what was on a device before joining is kept, but can never replace the shop', async () => {
   const a = await device(true); await a.sync.setup('DAISY1234567', PASSWORD, 'Phone')
-  const b = await device(); await b.store.update(s => saveClient(s, eve))
+  const b = await device(); await b.store.update(s => { const c = saveClient(s, eve); s.pets.push({ ...a.bella, id: 5, clientId: c.id, photo: 'mine' }) }, { id: 'mine', data: PIC })
+  await b.store.keepCopy('2026-12-01')
   await b.sync.join(PASSWORD, 'iPad')
   expect(names(b)).toEqual(['Dana', 'Sam'])
-  expect((await b.store.get('copy:' + (await b.store.copies())[0])).clients[0].firstName).toBe('Eve')
+  expect(await b.store.copies()).toEqual([])
+  const before = (await b.store.get('before-join'))!
+  expect(before.state.clients[0].firstName).toBe('Eve')
+  expect(before.photos).toEqual({ mine: PIC })
+})
+test('risky copies left by the earlier version are set aside once', async () => {
+  const { a, b } = await pair(), foreign = (await device()).store.state
+  saveClient(foreign, eve)
+  await b.store.set('copy:2026-12-24', foreign); await b.store.set('copy:2026-12-25', structuredClone(b.store.state)); await b.store.set('copies-checked', undefined)
+  await b.store.checkCopies()
+  expect(await b.store.copies()).toEqual(['2026-12-25'])
+  expect((await b.store.get('before-join')).state.clients[0].firstName).toBe('Eve')
+  expect(names(a)).toEqual(['Dana', 'Sam'])
+})
+test('going back can be undone, and keeps photos that were changed since', async () => {
+  const { a, b } = await pair()
+  await a.store.keepCopy('2027-01-01')
+  await a.store.update(s => { s.pets.find(p => p.name === 'Bella')!.photo = 'p2' }, { id: 'p2', data: PIC + 'AAAA' }); await a.sync.run()
+  await a.store.restoreCopy('2027-01-01'); await a.sync.run()
+  expect(a.store.state.pets.find(p => p.name === 'Bella')!.photo).toBe('p1')
+  expect(await a.sync.photo('p1')).toBe(PIC)
+  await b.sync.run(); expect(await b.sync.photo('p1')).toBe(PIC)
+  await a.store.undoRestore(); await a.sync.run()
+  expect(await a.sync.photo('p2')).toBe(PIC + 'AAAA')
+  await b.sync.run(); expect(b.store.state.pets.find(p => p.name === 'Bella')!.photo).toBe('p2')
+})
+test('downloading photos does not rewrite the book', async () => {
+  const { b } = await pair(), before = b.store.state
+  let redraws = 0; b.store.subscribe(() => { redraws++ })
+  expect(await b.sync.photo('p1')).toBe(PIC)
+  expect(b.store.state).toBe(before); expect(redraws).toBe(0)
+})
+test('a client deleted on one device stays deleted, whatever another was doing', async () => {
+  const { a, b } = await pair()
+  await b.store.update(s => { s.clients[0].notes = 'Called' })
+  await a.store.update(s => deleteClient(s, a.dana.id)); await a.sync.run()
+  await b.sync.run(); await a.sync.run()
+  expect(names(a)).toEqual(['Sam']); expect(names(b)).toEqual(['Sam'])
 })
 test('removing a device and changing the password', async () => {
   const { a, b } = await pair()

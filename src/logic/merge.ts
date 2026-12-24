@@ -1,4 +1,4 @@
-import type { State } from './state'
+import { newId, type State } from './state'
 
 /** Each saved thing travels on its own, under a key such as 'pet:123'. A null value means deleted. */
 export interface Incoming { k: string; rev: number; value: any }
@@ -31,21 +31,50 @@ export function changes(s: State, base: Base): { k: string; base: number; value:
   return out
 }
 
+/** Values that only make sense whole. */
+const WHOLE = new Set(['usual', 'calendar'])
 /** Field by field: whichever side changed it wins, and this device wins if both did. */
 function merge(was: any, mine: any, theirs: any): any {
   const out: any = {}
   for (const f of new Set([...Object.keys(mine), ...Object.keys(theirs)])) {
-    const v = isObject(mine[f]) && isObject(theirs[f]) ? merge(was?.[f] ?? {}, mine[f], theirs[f]) : same(mine[f], was?.[f]) ? theirs[f] : mine[f]
+    const v = isObject(mine[f]) && isObject(theirs[f]) && !WHOLE.has(f) ? merge(was?.[f] ?? {}, mine[f], theirs[f]) : same(mine[f], was?.[f]) ? theirs[f] : mine[f]
     if (v !== undefined) out[f] = v
   }
   return out
 }
+/** For forms: writes only what the person changed since `opened`, so another device's edits made meanwhile survive. */
+export const keepOthers = <T extends object>(opened: Partial<T>, edited: Partial<T>, now: T): T => merge(opened, { ...opened, ...edited }, now)
+
 /** An appointment's time and status belong together, or confirming the old time would confirm a new one. */
-const TOGETHER = ['start', 'minutes', 'status', 'moves', 'timeSetAt', 'tell']
+const TIME = ['start', 'minutes', 'status', 'moves', 'timeSetAt', 'tell'], MONEY = ['price', 'tax']
+const PROGRESS = ['unconfirmed', 'confirmed', 'checked_in', 'ready', 'done']
 function mergeAppt(was: any, mine: any, theirs: any) {
-  const out = merge(was, mine, theirs)
-  if (mine.moves !== theirs.moves) { const from = mine.moves > theirs.moves ? mine : theirs; for (const f of TOGETHER) out[f] = from[f] }
+  const out = merge(was, mine, theirs), take = (from: any, fields: string[]) => { for (const f of fields) out[f] = from[f] }
+  const changed = (side: any, fields: string[]) => fields.some(f => !same(side[f], was?.[f]))
+  if (changed(mine, MONEY) && changed(theirs, MONEY)) take(mine, MONEY)
+  const cancelled = [mine, theirs].find(x => x.status === 'cancelled' && was?.status !== 'cancelled')
+  // The client may have been told it's off and the time given away, so cancelling beats anything else.
+  if (cancelled) take(cancelled, TIME)
+  else if (mine.start !== theirs.start && mine.moves === theirs.moves) { take(mine, TIME); out.moves++; out.status = 'unconfirmed'; out.tell = true }
+  else if (mine.moves !== theirs.moves) take(mine.moves > theirs.moves ? mine : theirs, TIME)
+  else if (changed(mine, ['status']) && changed(theirs, ['status'])) out.status = PROGRESS.indexOf(mine.status) >= PROGRESS.indexOf(theirs.status) ? mine.status : theirs.status
   return out
+}
+
+/** Adds the clients, pets and visits of another book that this one lacks. Nothing here is changed or removed. */
+export function addFrom(s: State, old: State): { clients: number; pets: number } {
+  const added = { clients: 0, pets: 0 }
+  for (const c of old.clients) {
+    let mine = s.clients.find(x => x.phone === c.phone)
+    if (!mine) { mine = { ...structuredClone(c), id: newId() }; s.clients.push(mine); added.clients++ }
+    for (const p of old.pets.filter(p => p.clientId === c.id)) {
+      if (s.pets.some(x => x.clientId === mine.id && x.name.toLowerCase() === p.name.toLowerCase())) continue
+      const { usual, ...pet } = structuredClone(p), id = newId(), known = (ids: number[]) => ids.every(i => s.services.some(x => x.id === i))
+      s.pets.push({ ...pet, id, clientId: mine.id, ...(usual && known(usual.serviceIds) && { usual }) }); added.pets++
+      for (const a of old.appts.filter(a => a.petId === p.id)) s.appts.push({ ...structuredClone(a), id: newId(), petId: id })
+    }
+  }
+  return added
 }
 
 /** Brings the server's news into `s` and `base`. With `takeTheirs`, this device's own version doesn't count. */

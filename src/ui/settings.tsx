@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'preact/hooks'
 import { makeBackup, readBackup } from '../logic/backup'
+import { addFrom, keepOthers } from '../logic/merge'
 import { applyTax, parsePercent, percent } from '../logic/booking'
-import { dollars, emptyState, KINDS, markBackedUp, parseDollars, Problem, saveService, SIZES, WORDING, type Kind, type Size } from '../logic/state'
+import { dollars, emptyState, KINDS, markBackedUp, parseDollars, Problem, saveService, SIZES, upgrade, WORDING, type Kind, type Size, type State } from '../logic/state'
 import { fillWording, PLACEHOLDERS, saveWording } from '../logic/texts'
 import { dateLabel, dayName, dateOf, stamp, validTime } from '../logic/time'
 import { SIZE_LABEL } from './clients'
@@ -56,14 +57,14 @@ export function Tax() {
 
 export function Shop() {
   const s = useData(), store = useStore()
-  const [f, set] = useState({ ...s.settings, capacity: String(s.settings.capacity), remindDays: String(s.settings.remindDays) })
+  const [opened] = useState(s.settings), [f, set] = useState({ ...s.settings, capacity: String(s.settings.capacity), remindDays: String(s.settings.remindDays) })
   const save = () => attempt(async () => {
     const capacity = Number(f.capacity), remindDays = Number(f.remindDays)
     if (!f.shopName.trim()) throw new Problem('Enter the shop name.')
     if (!validTime(f.openTime) || !validTime(f.closeTime) || f.openTime >= f.closeTime) throw new Problem('Closing time must be after opening time.')
     if (!Number.isInteger(capacity) || capacity < 1 || capacity > 20) throw new Problem('Pets at once must be 1 to 20.')
     if (!Number.isInteger(remindDays) || remindDays < 1 || remindDays > 14) throw new Problem('Remind clients 1 to 14 days before.')
-    await store.update(d => { Object.assign(d.settings, { shopName: f.shopName.trim(), openTime: f.openTime, closeTime: f.closeTime, closedDays: f.closedDays, capacity, remindDays }) })
+    await store.update(d => { d.settings = keepOthers(opened, { shopName: f.shopName.trim(), openTime: f.openTime, closeTime: f.closeTime, closedDays: f.closedDays, capacity, remindDays }, d.settings) })
     say('Saved'); go('/settings')
   })
   return <Page title="Shop and hours" back="/settings">
@@ -90,6 +91,7 @@ export function Services() {
 export function ServiceForm({ id }: { id?: number }) {
   const s = useData(), store = useStore(), x = s.services.find(x => x.id === id)
   if (id && !x) throw new Problem('That service no longer exists.')
+  const [opened] = useState(x)
   const [f, set] = useState({
     name: x?.name ?? '', coatExtra: String(x?.coatExtra ?? 0), active: x?.active ?? true, taxable: x?.taxable ?? true,
     sizes: Object.fromEntries(SIZES.map(z => [z, { minutes: String(x?.sizes[z].minutes ?? 60), price: x ? dollars(x.sizes[z].price).slice(1) : '' }])) as Record<Size, { minutes: string; price: string }>,
@@ -98,7 +100,8 @@ export function ServiceForm({ id }: { id?: number }) {
   const whole = (v: string) => v.trim() ? Number(v) : NaN
   const save = () => attempt(async () => {
     const sizes = Object.fromEntries(SIZES.map(z => [z, { minutes: whole(f.sizes[z].minutes), price: parseDollars(f.sizes[z].price) ?? NaN }])) as any
-    await store.update(d => saveService(d, { id, name: f.name, coatExtra: whole(f.coatExtra), active: f.active, taxable: f.taxable, sizes }))
+    const typed = { name: f.name, coatExtra: whole(f.coatExtra), active: f.active, taxable: f.taxable, sizes }
+    await store.update(d => saveService(d, id ? { ...keepOthers(opened!, typed, d.services.find(x => x.id === id) ?? opened!), id } : typed))
     say('Saved'); go('/settings/services')
   })
   return <Page title={x ? x.name : 'New service'} back="/settings/services">
@@ -114,9 +117,9 @@ export function ServiceForm({ id }: { id?: number }) {
 }
 
 export function Wording() {
-  const s = useData(), store = useStore(), [f, set] = useState({ ...s.settings.wording })
+  const s = useData(), store = useStore(), [opened] = useState(s.settings.wording), [f, set] = useState({ ...s.settings.wording })
   const sample = { client: 'Dana', pet: 'Bella', shop: s.settings.shopName, date: 'Tue Jan 12', time: '2:00 PM', confirm: 'Reply YES to confirm. ' }
-  const save = () => attempt(async () => { await store.update(d => { for (const k of KINDS) saveWording(d, k, f[k]) }); say('Wording saved'); go('/settings') })
+  const save = () => attempt(async () => { await store.update(d => { for (const k of KINDS) if (f[k] !== opened[k]) saveWording(d, k, f[k]) }); say('Wording saved'); go('/settings') })
   return <Page title="Text wording" back="/settings">
     <p class="hint">The app fills in {PLACEHOLDERS.map(p => `{${p}}`).join(', ')}. {'{confirm}'} becomes “Reply YES to confirm.” and disappears once they have.</p>
     {KINDS.map((k: Kind) => <section class="note" key={k}><Area label={KIND_LABEL[k]} value={f[k]} onText={v => set({ ...f, [k]: v })} />
@@ -135,8 +138,15 @@ export function RestoreButton({ label = 'Restore from a backup' }) {
 }
 
 export function Backup() {
-  const s = useData(), store = useStore(), sync = useSync(), [copies, setCopies] = useState<string[]>([])
-  useEffect(() => { store.copies().then(setCopies) }, [])
+  const s = useData(), store = useStore(), sync = useSync(), [copies, setCopies] = useState<string[]>([]), [undo, setUndo] = useState(false)
+  const [before, setBefore] = useState<{ date: string; state: State; photos: Record<string, string> }>()
+  useEffect(() => { store.copies().then(setCopies); store.get('undo').then(u => setUndo(!!u)); store.get('before-join').then(setBefore) }, [])
+  const addBefore = () => attempt(async () => {
+    const book = upgrade(before!.state)
+    for (const [id, data] of Object.entries(before!.photos)) await store.savePhoto(id, data)
+    const n = await store.update(d => addFrom(d, book))
+    say(n.clients || n.pets ? `Added ${count(n.clients, 'client')} and ${count(n.pets, 'pet')}` : 'Your shop already has them all')
+  })
   const save = () => attempt(async () => {
     for (const p of store.state.pets) if (p.photo) await sync.photo(p.photo)
     const now = new Date(), text = makeBackup(store.state, await store.photos(), now)
@@ -148,9 +158,14 @@ export function Backup() {
     <p>Save the file somewhere else, such as iCloud Drive, Google Drive or an email to yourself. It holds client phone numbers, so keep it private.</p>
     <Btn kind="main" class="wide" run={save}>Save a backup</Btn>
     <hr /><RestoreButton />
+    {before && <><h2>This device's earlier book</h2>
+      <p>Before joining your shop on {dateLabel(before.date)}, this device had its own book with {count(before.state.clients.length, 'client')}. You can add any that your shop doesn't have. Nothing in your shop is changed or removed.</p>
+      <div class="act"><Btn run={addBefore}>Add them to my shop</Btn><Btn run={() => attempt(() => saveFile(`before-joining-${before.date}.json`, 'application/json', makeBackup(before.state, before.photos, new Date())))}>Save as a file</Btn></div></>}
+    {undo && <><h2>Undo going back</h2><p>Puts things back to how they were just before you last went back to an earlier day.</p>
+      <Confirm label="Undo going back" question="Changes made since then are lost." yes="Undo" run={() => attempt(async () => { await store.undoRestore(); say('Undone'); go('/') })} /></>}
     {copies.length > 0 && <><h2>Automatic copies</h2>
       <p class="hint">The app keeps one copy a day on this device for the last five days it was opened, in case of a mistake or a bad update.</p>
-      {copies.map(d => <Confirm key={d} label={`Go back to ${dateLabel(d)}`} question={`Put ${sync.connected ? 'all your devices' : 'this device'} back to how things were on ${dateLabel(d)}? Changes since then are lost.`} yes="Go back" run={() => attempt(async () => { await store.restoreCopy(d); say(`Back to ${dateLabel(d)}`); go('/') })} />)}</>}
+      {copies.map(d => <Confirm key={d} label={`Go back to ${dateLabel(d)}`} question={`Put ${sync.connected ? 'all your devices' : 'this device'} back to how things were on ${dateLabel(d)}? Changes since then are lost, but you can undo this afterwards.`} yes="Go back" run={() => attempt(async () => { await store.restoreCopy(d); say(`Back to ${dateLabel(d)}`); go('/') })} />)}</>}
   </Page>
 }
 

@@ -60,7 +60,7 @@ function textFor(s: State, f: Found, a: Appt, now: string): TextItem | null {
   const asked = wantsReminder && days <= remindDays ? 'reminder' : first
   if (!handled(asked) && (asked === 'reminder' || a.tell)) return offer(asked)
   const last = handled(asked)
-  if (days === 1 && a.status === 'unconfirmed' && last && dateOf(last.at) < dateOf(now)) return offer('nudge')
+  if (days === 1 && a.status === 'unconfirmed' && last?.outcome === 'sent' && dateOf(last.at) < dateOf(now)) return offer('nudge')
   return null
 }
 
@@ -107,8 +107,9 @@ export function dueBack(s: State, nowDate: Date): Due[] {
   for (const pet of s.pets) {
     if (!pet.active) continue
     const mine = visits.get(pet.id) ?? []
-    if (mine.some(a => ['unconfirmed', 'confirmed', 'checked_in', 'ready'].includes(a.status) && endOf(a) > now)) continue
-    const lastVisit = mine.filter(a => a.status === 'done').map(a => dateOf(a.start)).sort().at(-1)
+    if (mine.some(a => (a.status === 'unconfirmed' || a.status === 'confirmed') && endOf(a) > now)) continue
+    // Someone may forget to tap Picked up; the pet was still groomed.
+    const lastVisit = mine.filter(a => a.status === 'done' || a.status === 'ready' || a.status === 'checked_in').map(a => dateOf(a.start)).sort().at(-1)
     if (!lastVisit) continue
     const dueOn = addDays(lastVisit, pet.rebookWeeks * 7)
     if (dueOn > addDays(today, 7)) continue

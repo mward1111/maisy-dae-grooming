@@ -19,11 +19,11 @@ await mf.ready
 execSync('node build.mjs', { env: { ...process.env, MAISY_SERVER: SERVER, MAISY_OUT: OUT } })
 const old = mkdtempSync(`${tmpdir()}/first-`)
 execSync(`git archive ${FIRST} | tar -x -C ${old}`)
-let from = old
+let from = old, stall = false
 const TYPES = { html: 'text/html', js: 'text/javascript', png: 'image/png', webmanifest: 'application/manifest+json', json: 'application/json' }
 const web = createServer((q, r) => {
   const f = new URL(q.url, APP).pathname.slice(1) || 'index.html'
-  try { const b = readFileSync(`${from}/${f}`); r.writeHead(200, { 'content-type': TYPES[f.split('.').pop()] }).end(b) } catch { r.writeHead(404).end() }
+  try { const b = readFileSync(`${from}/${f}`); r.writeHead(200, { 'content-type': TYPES[f.split('.').pop()] }); if (stall && f === 'index.html') { r.write(b.subarray(0, 2000)); setTimeout(() => r.end(b.subarray(2000)), 9000) } else r.end(b) } catch { r.writeHead(404).end() }
 }).listen(4197)
 
 const browser = await chromium.launch({ channel: 'chromium' }), problems = []
@@ -57,6 +57,10 @@ assert.equal(await a.getByText('A new version is ready').count(), 0)
 await visit(a, '#/settings/backup'); await see(a, 'Go back to'); await shot(a, 'backup')
 console.log('update notice: works, data kept')
 
+// 2b. A signal that starts, then stalls: the saved copy opens
+await a.waitForTimeout(1500); stall = true; const t0 = Date.now(); await a.goto(APP); await a.getByRole('heading', { name: 'Today' }).waitFor({ timeout: 7000 }); stall = false
+console.log(`weak signal: opened from the saved copy in ${((Date.now() - t0) / 1000).toFixed(1)}s`)
+
 // 3. Set up on one device, join on another
 await visit(a, '#/settings/devices'); await tap(a, 'Set up my shop'); await a.getByLabel('Setup code').fill('daisy-1234-567')
 await a.getByLabel('Choose a shop password').fill('three random words'); await a.getByLabel('Type it again').fill('three random word'); await a.getByRole('button', { name: 'Set up my shop' }).last().click(); await see(a, "don't match"); await shot(a, 'setup')
@@ -73,6 +77,20 @@ console.log('two devices: both see each other\'s changes')
 await b.context().setOffline(true); await visit(b, '#/client/new'); await b.getByLabel('First name').fill('Lee'); await b.getByLabel('Mobile phone').fill('5555550103'); await tap(b, 'Save and add their pet'); await see(b, 'New pet'); await visit(b, '#/settings'); await see(b, 'Offline')
 await b.context().setOffline(false); await see(b, 'Up to date'); await visit(a, '#/clients'); await a.evaluate(() => dispatchEvent(new Event('online'))); await see(a, 'Lee')
 console.log('offline changes: sent once back online')
+
+// 4a. One edits a pet while the other adds a safety warning: both survive
+await visit(a, '#/clients'); await a.getByText('Dana').click(); await a.locator('a.item[href^="#/pet/"]').click(); await a.getByRole('heading', { name: 'Bella' }).waitFor(); await tap(a, 'Edit', 'link'); await a.getByLabel('Breed').fill('Poodle')
+await visit(b, '#/clients'); await b.getByText('Dana').click(); await b.locator('a.item[href^="#/pet/"]').click(); await b.getByRole('heading', { name: 'Bella' }).waitFor(); await tap(b, 'Edit', 'link'); await b.getByLabel('Safety warning').fill('BITES'); await tap(b, 'Save pet'); await see(b, 'BITES'); await b.waitForTimeout(2000)
+await a.evaluate(() => dispatchEvent(new Event('online'))); await a.waitForTimeout(1000); await tap(a, 'Save pet'); await see(a, 'BITES'); await see(a, 'Poodle')
+console.log('two people editing one pet: both changes kept')
+
+// 4a2. A device with its own clients joins: they're set aside, and can be added
+const c = await open({ width: 390, height: 844 })
+await tap(c, 'Start my book'); await see(c, 'No appointments').catch(() => see(c, 'Usually closed')); await visit(c, '#/client/new'); await c.getByLabel('First name').fill('Eve'); await c.getByLabel('Mobile phone').fill('5555550109'); await tap(c, 'Save and add their pet'); await see(c, 'New pet')
+await visit(c, '#/settings/devices'); await tap(c, 'Join my shop'); await see(c, 'will be replaced'); await c.getByLabel('Shop password').fill('three random words'); await c.getByRole('button', { name: 'Join my shop' }).last().click(); await see(c, 'Connected')
+await visit(c, '#/settings/backup'); await see(c, "This device's earlier book"); assert.equal(await c.getByText('Go back to').count(), 0); await shot(c, 'before-join')
+await tap(c, 'Add them to my shop'); await see(c, 'Added 1 client'); await visit(c, '#/clients'); await see(c, 'Eve'); await see(c, 'Dana'); await c.close()
+console.log('joining with clients of its own: set aside, then added safely')
 
 // 4b. The calendar link
 await visit(a, '#/settings/calendar'); await shot(a, 'calendar-off'); await tap(a, 'Make my calendar link'); await see(a, 'Add to Apple Calendar'); await shot(a, 'calendar')

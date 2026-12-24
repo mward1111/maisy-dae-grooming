@@ -17,17 +17,17 @@ const thisDevice = () => /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.
   : /Android/.test(navigator.userAgent) ? 'Android phone' : /Mac/.test(navigator.userAgent) ? 'Mac' : /Windows/.test(navigator.userAgent) ? 'Windows computer' : 'Computer'
 
 export function JoinForm() {
-  const sync = useSync(), s = useData(), [f, set] = useState({ password: '', name: thisDevice(), show: false })
+  const sync = useSync(), store = useStore(), s = useData(), [f, set] = useState({ password: '', name: thisDevice(), show: false })
   return <>
     <Field label="Shop password" type={f.show ? 'text' : 'password'} value={f.password} onText={v => set({ ...f, password: v })} />
     <Check label="Show password" checked={f.show} onCheck={v => set({ ...f, show: v })} />
     <Field label="Name for this device" value={f.name} onText={v => set({ ...f, name: v })} />
-    {s.clients.length > 0 && !s.sample && <p class="banner">This device's {s.clients.length === 1 ? 'client' : `${s.clients.length} clients`} will be replaced by your shop's. A copy stays in Settings, Backup.</p>}
-    <Btn kind="main" class="wide" run={() => attempt(async () => { await sync.join(f.password, f.name); say("Connected. This device has your shop's book."); go('/') })}>Join my shop</Btn>
+    {s.clients.length > 0 && !s.sample && <p class="banner">This device's {s.clients.length === 1 ? 'client' : `${s.clients.length} clients`} will be replaced by your shop's. They're kept in Settings, Backup, where you can add them to the shop.</p>}
+    <Btn kind="main" class="wide" run={() => attempt(async () => { await sync.join(f.password, f.name); refreshPush(store, sync).catch(() => {}); say("Connected. This device has your shop's book."); go('/') })}>Join my shop</Btn>
   </>
 }
 function SetupForm() {
-  const sync = useSync(), s = useData(), [f, set] = useState({ code: '', password: '', again: '', name: thisDevice(), show: false })
+  const sync = useSync(), store = useStore(), s = useData(), [f, set] = useState({ code: '', password: '', again: '', name: thisDevice(), show: false })
   if (s.sample) return <p>Clear the sample data first, using the button at the top. Then set up your shop here.</p>
   const type = f.show ? 'text' : 'password'
   return <>
@@ -40,7 +40,7 @@ function SetupForm() {
     <p><b>Write the password down.</b> It locks your client list, so nobody can look it up for you.</p>
     <Btn kind="main" class="wide" run={() => attempt(async () => {
       if (f.password !== f.again) throw new Problem("The two passwords don't match.")
-      await sync.setup(f.code, f.password, f.name); say('Your shop is set up')
+      await sync.setup(f.code, f.password, f.name); refreshPush(store, sync).catch(() => {}); say('Your shop is set up')
     })}>Set up my shop</Btn>
   </>
 }

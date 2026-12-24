@@ -36,7 +36,7 @@ function clash(s: State, petId: number, start: string, minutes: number, ignoreId
   const end = addMinutes(start, minutes)
   // Comparing text is quick and rules out nearly everything; no visit is longer than a day.
   const from = addMinutes(start, -1440)
-  const others = s.appts.filter(a => a.start < end && a.start > from && a.id !== ignoreId && a.status !== 'cancelled' && endOf(a) > start)
+  const others = s.appts.filter(a => a.start < end && a.start > from && a.id !== ignoreId && a.status !== 'cancelled' && a.status !== 'no_show' && endOf(a) > start)
   if (others.some(a => a.petId === petId)) return `${getPet(s, petId).name} already has an appointment then.`
   // The busiest moment is always when some appointment starts.
   const moments = [start, ...others.map(a => a.start).filter(t => t > start)]

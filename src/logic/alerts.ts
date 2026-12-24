@@ -24,5 +24,7 @@ export function alertsFor(s: State, now: Date): Alert[] {
     const at = moment(addMinutes(a.start, -before)), pet = getPet(s, a.petId)
     if (at > now) out.push({ at: +at, title: `${pet.name} at ${timeLabel(a.start)}`, body: [serviceNames(s, a.serviceIds), pet.alert.trim()].filter(Boolean).join('. '), url: `#/appt/${a.id}` })
   }
+  const short = (t: string, n: number) => (t.length > n ? t.slice(0, n - 1) + '…' : t)
+  for (const a of out) { a.title = short(a.title, 80); a.body = short(a.body, 300) }
   return out.sort((a, b) => a.at - b.at).slice(0, 300)
 }

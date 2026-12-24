@@ -6,14 +6,19 @@ addEventListener('fetch', e => {
   const url = new URL(e.request.url)
   if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.endsWith('/version.json')) return
   const page = e.request.mode === 'navigate', saved = () => caches.match(page ? './' : e.request)
+  // The whole answer is read before it's used: on a weak signal it can start well and then stall.
+  const fresh = fetch(page ? url.href : e.request, { cache: 'no-cache' }).then(async r => {
+    const answer = new Response(await r.blob(), { status: r.status, headers: r.headers })
+    if (r.ok) await (await caches.open(CACHE)).put(page ? './' : e.request, answer.clone())
+    return answer
+  })
+  // Even if the saved copy is shown first, the download carries on, ready for next time.
+  e.waitUntil(fresh.catch(() => {}))
   e.respondWith((async () => {
-    try {
-      const r = await fetch(page ? url.href : e.request, { cache: 'no-cache', signal: AbortSignal.timeout(4000) })
-      if (!r.ok) return (await saved()) ?? r
-      const copy = r.clone()
-      e.waitUntil(caches.open(CACHE).then(c => c.put(page ? './' : e.request, copy)))
-      return r
-    } catch { return (await saved()) ?? Response.error() }
+    const slow = new Promise(ok => setTimeout(ok, 4000))
+    const first = await Promise.race([fresh.catch(() => null), slow])
+    if (first?.ok) return first
+    return (await saved()) ?? first ?? fresh
   })())
 })
 

@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks'
 import { deactivatePet, warnings } from '../logic/booking'
+import { keepOthers } from '../logic/merge'
 import { COATS, deleteClient, dollars, formatPhone, fullName, getClient, getPet, saveClient, savePet, searchClients, serviceNames, SIZES, Problem, type Coat, type Size } from '../logic/state'
 import { dateLabel, dateOf, lengthLabel, shortDate, stamp, timeLabel, validDate } from '../logic/time'
 import { apptLink, Area, attempt, Avatar, Btn, Check, Confirm, Empty, Field, go, Page, Pick, say, STATUS, useBatch, useData, useNow, useStore, Warn } from './pieces'
@@ -36,8 +37,9 @@ export function ClientPage({ id }: { id: number }) {
 export function ClientForm({ id, q }: { id?: number; q: URLSearchParams }) {
   const s = useData(), store = useStore()
   const [f, set] = useState(() => id ? { ...getClient(s, id), phone: formatPhone(getClient(s, id).phone) } : { firstName: '', lastName: '', phone: '', notes: '', prefersCall: false, noPromos: false })
+  const [opened] = useState(f)
   const save = () => attempt(async () => {
-    const c = await store.update(d => saveClient(d, f))
+    const c = await store.update(d => saveClient(d, id ? { ...keepOthers(opened, f, { ...getClient(d, id), phone: formatPhone(getClient(d, id).phone) }), id } : f))
     go(id ? `/client/${id}` : `/pet/new?client=${c.id}${q.get('date') ? '&date=' + q.get('date') : ''}`)
   })
   return <Page title={id ? 'Edit client' : 'New client'} back={id ? `/client/${id}` : '/clients'}>
@@ -55,7 +57,7 @@ export function PetPage({ id }: { id: number }) {
   const visits = s.appts.filter(a => a.petId === id).sort((a, b) => b.start.localeCompare(a.start))
   const addPhoto = (file?: File) => file && attempt(async () => {
     const data = await shrink(file), photo = `pet-${id}-${Date.now()}`
-    await store.update(d => { getPet(d, id).photo = photo }, { id: photo, data, drop: p.photo })
+    await store.update(d => { getPet(d, id).photo = photo }, { id: photo, data})
   })
   return <Page title={p.name} back={`/client/${c.id}`} sub={[p.breed, SIZE_LABEL[p.size], `${COAT_LABEL[p.coat].toLowerCase()} coat`].filter(Boolean).join(', ')} action={<a class="btn plain" href={`#/pet/${id}/edit`}>Edit</a>}>
     <div class="portrait"><Avatar pet={p} big />
@@ -93,12 +95,14 @@ export function PetForm({ id, q }: { id?: number; q: URLSearchParams }) {
     if (id) { const p = getPet(s, id); return { ...p, vaccines: p.vaccines.map(v => ({ ...v })), rebookWeeks: String(p.rebookWeeks) } }
     return { clientId: Number(q.get('client')), name: '', breed: '', size: 'medium' as Size, coat: 'short' as Coat, alert: '', notes: '', rebookWeeks: '6', vaccines: [{ name: 'Rabies', expires: '' }] }
   })
+  const [opened] = useState(() => id ? structuredClone(getPet(s, id)) : undefined)
   const c = getClient(s, f.clientId), vaccine = (i: number, v: object) => set({ ...f, vaccines: f.vaccines.map((x, n) => n === i ? { ...x, ...v } : x) })
   const save = () => attempt(async () => {
     const vaccines = f.vaccines.filter(v => v.expires || (v.name.trim() && v.name !== 'Rabies')).map(v => ({ ...v, name: v.name.trim() }))
     if (vaccines.some(v => !v.name || !validDate(v.expires))) throw new Problem('Give each vaccine a name and an expiry date, or remove it.')
     const { clientId, name, breed, size, coat, alert, notes } = f
-    const p = await store.update(d => savePet(d, { id, clientId, name, breed: breed.trim(), size, coat, alert, notes, rebookWeeks: Number(f.rebookWeeks), vaccines }))
+    const typed = { clientId, name, breed: breed.trim(), size, coat, alert, notes, rebookWeeks: Number(f.rebookWeeks), vaccines }
+    const p = await store.update(d => savePet(d, id ? { ...keepOthers(opened!, typed, getPet(d, id)), id } : typed))
     go(id ? `/pet/${id}` : `/book?pet=${p.id}${q.get('date') ? '&date=' + q.get('date') : ''}`)
   })
   return <Page title={id ? `Edit ${f.name}` : 'New pet'} back={id ? `/pet/${id}` : `/client/${c.id}`} sub={fullName(c)}>

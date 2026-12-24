@@ -145,7 +145,8 @@ export class Shop extends DurableObject<Env> {
       for (const c of b.changes) {
         const now = this.sql.exec<{ rev: number; gone: number }>('select rev, data is null as gone from records where k = ?', c.k).toArray()[0]
         // Accept only a change made to the latest version; otherwise the device merges first and tries again.
-        if (now && now.rev !== c.base && !now.gone) continue
+        // Something deleted can be added afresh, but an edit to the old one can't bring it back.
+        if (now && now.rev !== c.base && !(now.gone && c.base === 0)) continue
         this.sql.exec('insert into records values (?, ?, ?) on conflict (k) do update set rev = excluded.rev, data = excluded.data', c.k, ++rev, c.data)
         accepted[c.k] = rev
       }

@@ -40,3 +40,5 @@ To publish a change, run `./publish.sh`. It puts the build on the `gh-pages` bra
 ## The server
 
 `server/` is one Cloudflare Worker with one SQLite Durable Object, which fits the free plan. Cloudflare is connected to this repository and deploys `main` using `wrangler.jsonc`, where `ORIGINS` is the app's address and `SETUP_HASH` checks the one-time code that lets the first device claim the shop. The server's own address is in `server/address.txt`, which the app's build reads.
+
+`test/audit.test.ts` has one test for each problem found in the December 2026 audit. Keep them passing.

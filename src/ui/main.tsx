@@ -114,7 +114,7 @@ function Notices() {
 function keepInStep(store: Store, sync: Sync) {
   let t: ReturnType<typeof setTimeout>
   const copy = () => { if (store.state.ready && !store.state.sample) store.keepCopy(dateOf(stamp(new Date()))).catch(e => console.warn('copy', e)) }
-  copy()
+  store.checkCopies().then(copy)
   const soon = (ms: number) => { clearTimeout(t); t = setTimeout(() => { if (sync.connected) sync.run() }, ms) }
   store.subscribe(() => soon(1000))
   addEventListener('online', () => soon(0))
@@ -148,6 +148,8 @@ openStore().then(async store => {
 
 if (location.protocol.startsWith('http')) {
   navigator.serviceWorker?.register('sw.js').catch(e => console.error(e))
+  // Browsers can put off looking for a new background script; ask now.
+  navigator.serviceWorker?.ready.then(r => r.update()).catch(() => {})
   // A tapped notification opens its page in the app that's already open.
   navigator.serviceWorker?.addEventListener('message', e => { if (typeof e.data?.go === 'string' && e.data.go.startsWith('#/')) location.hash = e.data.go })
 }

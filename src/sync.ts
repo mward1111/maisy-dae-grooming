@@ -81,21 +81,26 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
     throw new Error('Sync did not settle')
   }
 
-  let photosDone: State | null = null
+  let photosDone: State | null = null, onServer: Set<string> | null = null
+  /** Photos the server is known to have. Kept apart from the book, so a download doesn't rewrite everything. */
+  const known = async () => (onServer ??= new Set((await store.get<string[]>('photos-sent')) ?? (await store.getSync())?.photos ?? []))
+  const remember = () => store.set('photos-sent', [...onServer!])
   async function photos() {
-    const c = conn!, s = store.state, sync = await store.getSync()
-    if (!sync || s === photosDone) return
+    const c = conn!, s = store.state
+    if (s === photosDone) return
+    const there = await known()
     const used = new Set(store.state.pets.flatMap(p => p.photo ?? []))
     for (const id of used) {
-      if (sync.photos.includes(id)) continue
+      if (there.has(id)) continue
       const data = await store.photo(id)
       if (!data) continue
       await call(`/photo/${encodeURIComponent(id)}`, 'PUT', await seal(c.key, id, data), c)
-      await store.merge((_, s) => { s.photos.push(id) })
+      there.add(id); await remember()
     }
-    for (const id of [...sync.photos]) if (!used.has(id)) {
+    const gone = [...there].filter(id => !used.has(id)), keep = gone.length ? await store.photosInUse() : used
+    for (const id of gone) if (!keep.has(id)) {
       await call(`/photo/${encodeURIComponent(id)}`, 'DELETE', undefined, c)
-      await store.merge((_, s) => { s.photos = s.photos.filter(x => x !== id) })
+      there.delete(id); await remember()
     }
     if (s === store.state) photosDone = s
   }
@@ -145,7 +150,9 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
     running = (async () => { do { again = false; await runOnce(joining); joining = false } while (again) })().finally(() => { running = null })
     return running
   }
-  const connect = async (c: Conn) => { await store.clearSync(); await store.set('conn', c); conn = c; sentAlerts = ''; sentFeed = ''; sent = photosDone = alertsDone = feedDone = null }
+  /** At most four photo downloads at a time. */
+  const fetching: Promise<unknown>[] = []
+  const connect = async (c: Conn) => { await store.clearSync(); await store.set('photos-sent', undefined); onServer = null; await store.set('conn', c); conn = c; sentAlerts = ''; sentFeed = ''; sent = photosDone = alertsDone = feedDone = null }
   const checkPassword = (p: string) => { if (p.length < 10) throw new Problem('Use at least 10 characters. A few random words work well.') }
   const lockKey = async (key: string, password: string) => {
     const salt = randomB64(16), { auth, unlock } = await fromPassword(password, salt, opts.rounds)
@@ -176,7 +183,7 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
       // Setup was interrupted before anything was sent: this device carries on with its own book.
       const first = await call('/sync', 'POST', { version: VERSION, since: 0, changes: [] }, c)
       if (!first.records.length && !store.state.sample && store.state.clients.length) { await connect(c); await run(); return }
-      if (store.state.clients.length && !store.state.sample) await store.set('copy:' + dateOf(stamp(now())), store.state)
+      await store.setAside(now())
       const blank = emptyState()
       await store.replace({ state: { ...blank, ready: true, services: [] }, photos: {} })
       await store.set('joining', true)
@@ -188,6 +195,7 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
       const mine = (await call('/devices').catch(() => null))?.devices.find((d: Device) => d.me)
       if (mine) await call(`/devices/${mine.id}`, 'DELETE').catch(() => {})
       await store.set('conn', undefined); await store.clearSync()
+      await store.set('push', undefined)
       conn = undefined; report({ state: 'off' })
     }),
     devices: () => ask(async () => (await call('/devices')).devices as Device[]),
@@ -198,8 +206,18 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
     async photo(id: string): Promise<string | undefined> {
       const mine = await store.photo(id)
       if (mine || !conn) return mine
-      const c = conn
-      try { const data = await open(c.key, id, await call(`/photo/${encodeURIComponent(id)}`, 'GET', undefined, c)); await store.savePhoto(id, data); await store.merge((_, s) => { if (!s.photos.includes(id)) s.photos.push(id) }); return data } catch { return undefined }
+      const c = conn, turn = fetching.length < 4 ? Promise.resolve() : fetching[fetching.length - 4]
+      const work = turn.then(async () => {
+        try {
+          const data = await open(c.key, id, await call(`/photo/${encodeURIComponent(id)}`, 'GET', undefined, c))
+          await store.savePhoto(id, data)
+          ;(await known()).add(id)
+          return data
+        } catch { return undefined }
+      })
+      fetching.push(work)
+      work.then(() => { fetching.splice(fetching.indexOf(work), 1) })
+      return work
     },
 
     /** Makes a new private link, which also shuts off any earlier one. */

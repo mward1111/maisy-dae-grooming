@@ -1,4 +1,5 @@
 import type { Snapshot } from './logic/backup'
+import { dateOf, stamp } from './logic/time'
 import type { Base } from './logic/merge'
 import { emptyState, upgrade, VERSION, type State } from './logic/state'
 
@@ -61,7 +62,7 @@ export async function openStore() {
   // The record of what was synced is as big as the book, so it's kept in memory. The mark shows if another tab changed it.
   let known: { mark: string; sync: SyncState } | null = null
 
-  return {
+  const store = {
     get state() { return state },
     subscribe(f: () => void) { listeners.add(f); return () => { listeners.delete(f) } },
     get, set,
@@ -78,7 +79,7 @@ export async function openStore() {
     async clearSync() { known = null; await set('sync', undefined); await set('sync-mark', undefined) },
 
     /** Reads, changes and saves in one transaction. If `change` throws, nothing is saved. */
-    update: <T>(change: (s: State) => T, photo?: { id: string; data: string; drop?: string }): Promise<T> => run(async () => {
+    update: <T>(change: (s: State) => T, photo?: { id: string; data: string }): Promise<T> => run(async () => {
       const tx = db.transaction(['data', 'photos'], 'readwrite', SAFE)
       const end = finished(tx)
       end.catch(() => {})
@@ -90,10 +91,7 @@ export async function openStore() {
         result = change(draft)
       } catch (e) { tx.abort(); throw e }
       data.put(draft, 'state')
-      if (photo) {
-        tx.objectStore('photos').put(photo.data, photo.id)
-        if (photo.drop) tx.objectStore('photos').delete(photo.drop)
-      }
+      if (photo) tx.objectStore('photos').put(photo.data, photo.id)
       await end
       show(draft)
       channel?.postMessage(1)
@@ -133,14 +131,45 @@ export async function openStore() {
       if (await get('copy:' + date)) return
       await set('copy:' + date, state)
       for (const old of (await this.copies()).slice(KEEP_COPIES)) await set('copy:' + old, undefined)
+      const keep = await this.photosInUse()
+      for (const id of Object.keys(await this.photos())) if (!keep.has(id) && !(Date.now() - Number(/\d{13}$/.exec(id)?.[0] ?? 0) < 86_400_000)) await run(async () => { const tx = db.transaction('photos', 'readwrite'), end = finished(tx); tx.objectStore('photos').delete(id); await end })
+    },
+    /** Photos the book or any copy of it still points to. */
+    async photosInUse(): Promise<Set<string>> {
+      const books = [state, await get<State>('undo'), ...await Promise.all((await this.copies()).map(d => get<State>('copy:' + d)))]
+      return new Set(books.flatMap(b => b?.pets.flatMap(p => p.photo ?? []) ?? []))
     },
     async copies(): Promise<string[]> {
       const keys = (await run(() => done(db.transaction('data').objectStore('data').getAllKeys()))).map(String)
       return keys.filter(k => k.startsWith('copy:')).map(k => k.slice(5)).sort().reverse()
     },
     async restoreCopy(date: string) {
-      const copy = await get('copy:' + date), lastBackup = state.settings.lastBackup
-      await this.update(s => { Object.assign(s, upgrade(copy)); s.settings.lastBackup = lastBackup })
+      const copy = await get('copy:' + date)
+      await this.goTo(upgrade(copy))
+    },
+    /** The first version kept a joined device's own old book among the shop's copies, where "go back" could spread it. */
+    async checkCopies() {
+      if (await get('copies-checked')) return
+      const ids = new Set(state.clients.map(c => c.id))
+      if (ids.size && await get('conn')) for (const d of await this.copies()) {
+        const copy = await get<State>('copy:' + d)
+        if (!copy?.clients.length || copy.clients.some(c => ids.has(c.id))) continue
+        if (!(await get('before-join'))) await set('before-join', { date: d, state: copy, photos: {} })
+        await set('copy:' + d, undefined)
+      }
+      await set('copies-checked', true)
+    },
+    async undoRestore() { const old = await get('undo'); if (old) await this.goTo(upgrade(old)) },
+    /** Changes the whole book, keeping the present one so it can be undone. */
+    async goTo(book: State) {
+      await set('undo', state)
+      await this.update(s => { const { lastBackup } = s.settings; Object.assign(s, structuredClone(book)); s.settings.lastBackup = lastBackup })
+    },
+    /** Joining a shop: this device's own book is set aside where it can't be mistaken for the shop's. */
+    async setAside(now: Date) {
+      if (state.clients.length && !state.sample) await set('before-join', { date: dateOf(stamp(now)), state, photos: await this.photos() })
+      for (const d of await this.copies()) await set('copy:' + d, undefined)
+      await set('undo', undefined)
     },
 
     photo: (id: string): Promise<string | undefined> => run(() => done(db.transaction('photos').objectStore('photos').get(id))),
@@ -155,4 +184,5 @@ export async function openStore() {
       return Object.fromEntries(keys.map((k, i) => [String(k), values[i]]))
     }),
   }
+  return store
 }
