@@ -114,16 +114,20 @@ export function bookTogether(s: State, parts: Part[], i: When, now: Date): Appt[
 }
 export const book = (s: State, i: BookInput, now: Date): Appt => bookTogether(s, [i], i, now)[0]
 
+/** The pets of this visit who are already expected at `start`, so whoever moves there comes with them. */
+export const joining = (s: State, family: number | undefined, start: string, moving: ReadonlySet<number>): Appt[] =>
+  family ? s.appts.filter(x => x.family === family && x.start === start && isOn(x) && !moving.has(x.id)) : []
+
 export interface To { date: string; time: string; minutes: number }
 /** Moves these visits, which start together, to one new time. `minutes` is for the first of them. */
 function moveThese(s: State, list: Appt[], i: To & { tell: boolean }, now: Date) {
   if (!goodLength(i.minutes)) throw new Problem(BAD_LENGTH)
-  const [a] = list, stays = a.start === `${i.date}T${i.time}`
-  // Staying at the same time, it still shares the visit with the others.
-  const all = stays ? together(s, a) : list
+  const [a] = list, to = `${i.date}T${i.time}`
+  // Whether it stays there or comes back, it shares the visit with the others at that time.
+  const all = [...list, ...joining(s, a.family, to, new Set(list.map(x => x.id)))]
   const start = checkTime(s, { ...i, pets: all.map(x => x.petId), minutes: total(all) - a.minutes + i.minutes }, now, new Set(all.map(x => x.id)))
   a.minutes = i.minutes
-  if (!stays) for (const x of list) changeTime(s, x, start, i.tell, now)
+  if (start !== a.start) for (const x of list) changeTime(s, x, start, i.tell, now)
 }
 /** Moves just this pet. */
 export function move(s: State, id: number, i: To & { tell: boolean }, now: Date): Appt {
@@ -174,13 +178,17 @@ export const seriesOf = (s: State, a: Appt) =>
 export const laterIn = (s: State, a: Appt) => seriesOf(s, a).filter(x => canMove(x) && x.start >= a.start)
 
 
-export function openTimes(s: State, i: { petId: number | number[]; date: string; minutes: number; ignore?: ReadonlySet<number> }, now: Date): string[] {
+export function openTimes(s: State, i: { petId: number | number[]; date: string; minutes: number; ignore?: ReadonlySet<number>; /** Joins the others of this visit where they are. */ family?: number }, now: Date): string[] {
   const { openTime, closeTime, closedDays } = s.settings
   if (!validDate(i.date) || !(i.minutes >= 5 && i.minutes <= 1440) || closedDays.includes(weekday(i.date))) return []
   const out: string[] = [], close = `${i.date}T${closeTime}`, from = addDays(i.date, -2), to = addDays(i.date, 2)
   const near = { ...s, appts: s.appts.filter(a => a.start >= from && a.start < to) }
-  for (let t = `${i.date}T${openTime}`; addMinutes(t, i.minutes) <= close; t = addMinutes(t, 30))
-    if (t >= stamp(now) && !problemAt(near, i.petId, t, i.minutes, i.ignore)) out.push(timeOf(t))
+  const ignore = i.ignore ?? new Set<number>()
+  for (let t = `${i.date}T${openTime}`; addMinutes(t, i.minutes) <= close; t = addMinutes(t, 30)) {
+    if (t < stamp(now)) continue
+    const mates = joining(near, i.family, t, ignore), minutes = i.minutes + total(mates)
+    if (addMinutes(t, minutes) <= close && !problemAt(near, [i.petId, mates.map(x => x.petId)].flat(), t, minutes, new Set([...ignore, ...mates.map(x => x.id)]))) out.push(timeOf(t))
+  }
   return out
 }
 

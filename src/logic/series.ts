@@ -1,4 +1,4 @@
-import { bookTogether, canMove, changeTime, laterIn, problemAt, setStatus, together, type BookInput, type Part, type To, type When } from './booking'
+import { bookTogether, canMove, changeTime, joining, laterIn, problemAt, setStatus, together, type BookInput, type Part, type To, type When } from './booking'
 import { getAppt, newId, Problem, type Appt, type State } from './state'
 import { addDays, dateLabel, dateOf, daysBetween, stamp, validDate, validTime } from './time'
 export { laterIn, seriesOf } from './booking'
@@ -35,30 +35,40 @@ export function bookVisits(s: State, parts: Part[], i: Omit<When, 'date' | 'time
 }
 export const bookSeries = (s: State, i: BookInput, visits: Pick<Visit, 'date' | 'time'>[], now: Date): Appt[] => bookVisits(s, [i], i, visits, now).flat()
 
-/** This visit first, then the ones coming with it, if they are to change too. */
-const partners = (s: State, a: Appt, all: boolean) => (all ? [a, ...together(s, a).filter(x => x !== a && canMove(x))] : [a])
+/**
+ * This visit and the later ones, date by date. With `all`, also those of the pets coming with it, even on dates this
+ * pet isn't on. Each date starts with this pet's own visit, if it has one.
+ */
+export function laterDates(s: State, a: Appt, all: boolean): Appt[][] {
+  const pets = all ? [a, ...together(s, a).filter(x => x !== a && canMove(x))] : [a], dates = new Map<string, Appt[]>()
+  for (const x of pets.flatMap(p => laterIn(s, p))) {
+    const key = x.family ? `${x.family}@${dateOf(x.start)}` : `${x.id}`, l = dates.get(key)
+    if (l) l.push(x); else dates.set(key, [x])
+  }
+  return [...dates.values()].sort((x, y) => x[0].start.localeCompare(y[0].start))
+}
 
 /** Where this visit and the later ones would go: each moves by the same number of days, to the same time. */
 export function planMove(s: State, id: number, to: To, now: Date, all = false): (Visit & { id: number })[] {
-  const a = getAppt(s, id), list = laterIn(s, a)
+  const a = getAppt(s, id), list = laterDates(s, a, all)
   if (!validDate(to.date)) throw new Problem('Pick a day.')
   if (!validTime(to.time)) throw new Problem('Pick a time.')
   if (!Number.isInteger(to.minutes) || to.minutes < 5 || to.minutes > 600) throw new Problem('Length must be 5 to 600 minutes.')
   if (to.date < dateOf(stamp(now))) throw new Problem('That day has already passed.')
-  const days = daysBetween(a.start, to.date), group = new Map(list.map(x => [x.id, partners(s, x, all)])), why = new Map<number, string>()
-  const moving = new Set([...group.values()].flat().map(x => x.id))
+  const days = daysBetween(a.start, to.date), moving = new Set(list.flat().map(x => x.id)), why = new Map<number, string>()
   // One that has to stay put may be in the way of another, so look again until nothing changes.
   for (let again = true; again;) {
     again = false
-    for (const x of list) if (moving.has(x.id)) {
-      const date = addDays(dateOf(x.start), days), mates = group.get(x.id)!
+    for (const group of list) if (moving.has(group[0].id)) {
+      const [x] = group, start = `${addDays(dateOf(x.start), days)}T${to.time}`, joins = joining(s, x.family, start, moving), rest = new Set([...moving, ...joins.map(y => y.id)])
       // All of them land on the same time of day, so two on one day would clash with each other.
-      const twin = list.find(y => y.id < x.id && moving.has(y.id) && dateOf(y.start) === dateOf(x.start))
-      const problem = twin ? 'Two of these visits would be at the same time.' : problemAt(s, mates.map(y => y.petId), `${date}T${to.time}`, to.minutes + mates.slice(1).reduce((n, y) => n + y.minutes, 0), moving)
-      if (problem) { why.set(x.id, problem); for (const y of mates) moving.delete(y.id); again = true }
+      const twin = list.find(([y]) => y.id < x.id && moving.has(y.id) && dateOf(y.start) === dateOf(x.start))
+      const minutes = group.reduce((n, y) => n + (y.petId === a.petId ? to.minutes : y.minutes), 0) + joins.reduce((n, y) => n + y.minutes, 0)
+      const problem = twin ? 'Two of these visits would be at the same time.' : problemAt(s, [...group, ...joins].map(y => y.petId), start, minutes, rest)
+      if (problem) { why.set(x.id, problem); for (const y of group) moving.delete(y.id); again = true }
     }
   }
-  return list.map(x => ({ id: x.id, date: addDays(dateOf(x.start), days), time: to.time, problem: why.get(x.id) ?? null }))
+  return list.map(([x]) => ({ id: x.id, date: addDays(dateOf(x.start), days), time: to.time, problem: why.get(x.id) ?? null }))
 }
 
 export function moveLater(s: State, id: number, to: To & { tell: boolean }, now: Date, all = false): { moved: number; left: string[] } {
@@ -66,20 +76,21 @@ export function moveLater(s: State, id: number, to: To & { tell: boolean }, now:
   if (!canMove(a)) throw new Problem('Only an upcoming appointment can be moved.')
   const plan = planMove(s, id, to, now, all), own = plan.find(v => v.id === id)!
   if (own.problem) throw new Problem(own.problem)
-  const left: string[] = []
-  const groups = plan.map(v => partners(s, getAppt(s, v.id), all))
+  const left: string[] = [], groups = laterDates(s, a, all)
   for (const [n, v] of plan.entries()) {
     const x = getAppt(s, v.id), start = `${v.date}T${v.time}`
     if (v.problem) { left.push(dateOf(x.start)); continue }
-    x.minutes = to.minutes
-    if (start !== x.start) for (const y of groups[n]) changeTime(s, y, start, to.tell, now)
+    for (const y of groups[n]) {
+      if (y.petId === a.petId) y.minutes = to.minutes
+      if (start !== y.start) changeTime(s, y, start, to.tell, now)
+    }
   }
   return { moved: plan.length - left.length, left }
 }
 
 /** Returns how many dates were cancelled. */
 export function cancelLater(s: State, id: number, now: Date, tell: boolean, all = false): number {
-  const list = laterIn(s, getAppt(s, id))
-  for (const x of list.flatMap(x => partners(s, x, all))) setStatus(s, x.id, 'cancelled', now, tell)
+  const list = laterDates(s, getAppt(s, id), all)
+  for (const x of list.flat()) setStatus(s, x.id, 'cancelled', now, tell)
   return list.length
 }

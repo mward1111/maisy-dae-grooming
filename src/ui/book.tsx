@@ -55,16 +55,20 @@ export function Book({ q }: { q: URLSearchParams }) {
   })
   const pets = parts.flatMap(p => petIn(s, p.petId) ?? []), pet = pets[0] as Pet | undefined, client = pet && getClient(s, pet.clientId), names = petNames(pets), several = pets.length > 1
   const weeks = (list: Pet[]) => String(list.length ? Math.min(...list.map(p => p.rebookWeeks)) : 6)
-  const [f, set] = useState(() => ({ date: asked && validDate(asked) ? asked : today, time: q.get('time') ?? '', notes: '', tell: true, repeat: false, every: weeks(pets), count: '6' }))
+  const [f, set] = useState(() => ({ date: asked && validDate(asked) ? asked : today, time: q.get('time') ?? '', notes: '', tell: true, repeat: false, every: null as string | null, count: '6' })), every0 = f.every ?? weeks(pets)
   const [find, setFind] = useState(''), [edits, setEdits] = useState<Record<number, { date?: string; time?: string; skip?: boolean }>>({}), [open, setOpen] = useState<number>()
-  const choose = (list: Pet[]) => { setEdits({}); setOpen(undefined); setParts(list.map(p => parts.find(x => x.petId === p.id) ?? newPart(s, p))); set({ ...f, every: weeks(list) }) }
+  const choose = (list: Pet[]) => {
+    setOpen(undefined); setParts(list.map(p => parts.find(x => x.petId === p.id) ?? newPart(s, p)))
+    // Dates already on the screen stay as they are when someone joins or drops out.
+    if (list.length) set({ ...f, every: f.repeat ? every0 : f.every }); else { setEdits({}); set({ ...f, every: null }) }
+  }
   const sums = parts.map((p, i) => pets[i] ? worth(s, pets[i], p) : null), petIds = pets.map(p => p.id)
   /** For all of them, when every length is readable. */
   const minutes = sums.length && sums.every(w => w?.minutes) ? sums.reduce((n, w) => n + w!.minutes!, 0) : 0
   const times = pet && minutes ? openTimes(s, { petId: petIds, date: f.date, minutes }, now) : []
   const others = client ? s.pets.filter(p => p.clientId === client.id && p.active && !petIds.includes(p.id)) : []
 
-  const every = f.every.trim() ? Number(f.every) : NaN, total = f.count.trim() ? Number(f.count) : NaN
+  const every = every0.trim() ? Number(every0) : NaN, total = f.count.trim() ? Number(f.count) : NaN
   const length = minutes || 60
   let plan: (Visit & { n: number; skip?: boolean })[] | string = []
   if (f.repeat && pet) try {
@@ -124,7 +128,7 @@ export function Book({ q }: { q: URLSearchParams }) {
     <Field label="Or type a time" type="time" value={f.time} onText={v => again({ time: v })} />
     <Check label="Repeat this visit" checked={f.repeat} onCheck={v => again({ repeat: v })} />
     {f.repeat && <section class="repeat">
-      <div class="pair"><Field label="Every how many weeks" type="number" inputMode="numeric" min="1" max="52" value={f.every} onText={v => again({ every: v })} />
+      <div class="pair"><Field label="Every how many weeks" type="number" inputMode="numeric" min="1" max="52" value={every0} onText={v => again({ every: v })} />
         <Field label="How many visits" type="number" inputMode="numeric" min="2" max="53" value={f.count} onText={v => again({ count: v })} /></div>
       {typeof plan === 'string' ? <p class="hint">{plan}</p> : <>
         <p class="hint">Untick any you don't want. {s.settings.closedDays.length > 0 && 'Days you\'re usually closed are marked, but can still be booked.'}</p>

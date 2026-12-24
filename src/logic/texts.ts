@@ -1,4 +1,4 @@
-import { canMove, endOf } from './booking'
+import { canMove, endOf, together } from './booking'
 import { getClient, getPet, petNames, KINDS, Problem, wordingOf, type Appt, type Client, type Kind, type Outcome, type Pet, type State, type TextLog } from './state'
 import { heardAbout, OTHER, place, sentAt, type Heard, type Told } from './told'
 import { addDays, dateLabel, dateOf, daysBetween, stamp, timeLabel } from './time'
@@ -56,11 +56,13 @@ interface Found {
   said: Map<string, TextLog>
   /** Every time a pet is booked for. */
   booked: Set<string>
+  /** Pickup texts that named this visit. */
+  ready: Map<number, TextLog[]>
 }
 const visitKey = (a: Appt) => (a.family ? `${a.family}@${a.start}` : `${a.id}`)
 const isOn = (a: Appt) => a.status !== 'cancelled' && a.status !== 'no_show'
 function index(s: State): Found {
-  const series = new Map<string, Appt[]>(), family = new Map<string, Appt[]>(), booked = new Set<string>(), appts = new Map(s.appts.map(a => [a.id, a])), said = new Map<string, TextLog>()
+  const series = new Map<string, Appt[]>(), family = new Map<string, Appt[]>(), booked = new Set<string>(), appts = new Map(s.appts.map(a => [a.id, a])), said = new Map<string, TextLog>(), ready = pickups(s)
   const push = <V,>(m: Map<string, V[]>, k: string, v: V) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]) }
   for (const a of s.appts) {
     if (a.series) push(series, `${a.series}|${a.petId}`, a)
@@ -73,12 +75,12 @@ function index(s: State): Found {
     const a = appts.get(t.apptId), told = t.told ?? (a && Number(t.key.split(':')[2]) === a.moves ? { [a.id]: a.start } : {})
     for (const id in told) { const b = appts.get(Number(id)); if (!b || !canMove(b)) continue; const k = `${t.kind}|${id}|${told[id]}`, old = said.get(k); if (!old || sentAt(t) >= sentAt(old)) said.set(k, t) }
   }
-  return { series, family, booked, said, texts: new Map(s.texts.map(t => [t.key, t])), pets: new Map(s.pets.map(p => [p.id, p])), heard: heardAbout(s, appts) }
+  return { series, family, booked, said, ready, texts: new Map(s.texts.map(t => [t.key, t])), pets: new Map(s.pets.map(p => [p.id, p])), heard: heardAbout(s, appts) }
 }
 
 type Facts = Record<string, Told>
 const sameFacts = (a: Facts, b: Facts) => { const k = Object.keys(a); return k.length === Object.keys(b).length && k.every(x => a[x] === b[x]) }
-function item(s: State, f: Found, kind: Kind, key: string, about: Appt[], told?: Facts, starts?: string[], ids?: number[]): TextItem {
+function item(s: State, f: Pick<Found, 'texts'>, kind: Kind, key: string, about: Appt[], told?: Facts, starts?: string[], ids?: number[]): TextItem {
   const pets = [...new Set(ids ?? about.map(a => a.petId))].map(id => getPet(s, id)), client = getClient(s, pets[0].clientId), log = f.texts.get(key), a = about[0] as Appt | undefined
   return {
     key, kind, client, pet: pets[0], pets, appt: a, told, moves: told && Object.fromEntries(about.map(x => [x.id, x.moves])),
@@ -86,8 +88,32 @@ function item(s: State, f: Found, kind: Kind, key: string, about: Appt[], told?:
     by: client.prefersCall ? 'call' : 'text', opened: log?.outcome === 'opened' && (!log.told || !told || sameFacts(log.told, told)),
   }
 }
-/** The pickup text for pets that came together, or for one. Its key is the one `textsToSend` uses. */
-export const readyText = (s: State, all: Appt[]) => { const [a] = all; return { key: a.family ? `ready:${a.family}:${a.start}` : `ready:${a.id}`, body: writeText(s, 'ready', all.map(x => x.petId), a) } }
+function pickups(s: State): Map<number, TextLog[]> {
+  const out = new Map<number, TextLog[]>()
+  for (const t of s.texts) if (t.kind === 'ready') for (const id of t.told ? Object.keys(t.told).map(Number) : [t.apptId!]) { const l = out.get(id); if (l) l.push(t); else out.set(id, [t]) }
+  return out
+}
+/** Pickup texts for the pets of one visit: any that's still a question, and one for those whose owner hasn't been told. */
+function pickupTexts(s: State, f: Pick<Found, 'texts' | 'ready'>, all: Appt[]): TextItem[] {
+  const out: TextItem[] = [], logs = (a: Appt) => f.ready.get(a.id) ?? [], fresh: Appt[] = []
+  let left = all.filter(x => x.status === 'ready' && logs(x).every(t => t.outcome === 'opened')).sort((x, y) => x.id - y.id)
+  while (left.length) {
+    const [x] = left, t = logs(x).sort((p, q) => sentAt(q) - sentAt(p))[0], named = t?.told ? all.filter(y => t.told![y.id]) : [x]
+    if (!t) fresh.push(x)
+    else if (!named.some(y => y.status === 'checked_in')) out.push(item(s, f, 'ready', t.key, named, t.told))
+    left = left.filter(y => !named.includes(y))
+  }
+  // Pets that came together go home together, so a new one waits until the last of them is done.
+  if (fresh.length && !all.some(x => x.status === 'checked_in'))
+    out.push(item(s, f, 'ready', readyKey(fresh.map(x => x.id)), fresh, fresh[0].family ? Object.fromEntries(fresh.map(x => [x.id, x.start])) : undefined))
+  return out
+}
+export const readyKey = (ids: number[]) => `ready:${[...ids].sort((a, b) => a - b).join('+')}`
+/** The pickup text to send as this one is finished, with any others waiting for it. Null if its owner was told already. */
+export function readyText(s: State, a: Appt): TextItem | null {
+  const all = together(s, a).filter(x => x === a || getPet(s, x.petId).active).map(x => (x === a ? { ...x, status: 'ready' as const } : x))
+  return pickupTexts(s, { texts: new Map(), ready: pickups(s) }, all).find(t => !s.texts.some(x => x.key === t.key) && t.pets.some(p => p.id === a.petId)) ?? null
+}
 
 /** Names a list by what it says, so a list that has since changed counts as a new text. */
 const listKey = (kind: Kind, series: number | string, told: Facts) => {
@@ -147,6 +173,13 @@ export function textsToSend(s: State, nowDate: Date, f = index(s)): TextItem[] {
   const party = (a: Appt) => (a.family ? (f.family.get(visitKey(a)) ?? [a]).filter(live) : [a]).sort((x, y) => x.id - y.id)
   const say = (kind: Kind, all: Appt[], gone: Appt[] = []) => {
     const told: Facts = Object.fromEntries([...all.map(a => [a.id, a.start]), ...gone.map(a => [a.id, null])]), [a] = all, before = said(kind, a)
+    // One of the pets it named may have changed since. For these it's still the same question, about the same text.
+    if (a.family && before?.outcome === 'opened' && before.told && !sameFacts(before.told, told) && Object.keys(told).every(id => before.told![id] === told[id])) {
+      const ids = s.appts.filter(x => before.told![x.id]).map(x => x.petId)
+      out.push({ ...item(s, f, kind, before.key, all, undefined, undefined, ids), told: before.told, moves: before.moves, body: before.body })
+      for (const x of all) done.add(x.id)
+      return
+    }
     const open = before?.outcome === 'opened' && (before.told ? sameFacts(before.told, told) : all.length === 1)
     const plain = `${kind}:${a.id}:${a.moves}:${a.start}`
     add(kind, open ? before.key : all.length > 1 ? `${plain}:${listKey(kind, '', told).split(':').at(-1)}` : plain, [...all, ...gone], told, undefined, all.map(x => x.petId))
@@ -161,7 +194,7 @@ export function textsToSend(s: State, nowDate: Date, f = index(s)): TextItem[] {
     say(open ?? (kind === 'booked' && all.every(a => inWindow(a) && !handled('reminder', a)) ? 'reminder' : kind), all, gone)
   }
   const cancelled = (off: Off[], series: number | string) => {
-    const about = off.map(x => x.a), told = Object.fromEntries(about.map(a => [a.id, null])), starts = [...new Set(off.flatMap(x => x.times))]
+    const about = off.map(x => x.a).sort((x, y) => x.id - y.id), told = Object.fromEntries(about.map(a => [a.id, null])), starts = [...new Set(off.flatMap(x => x.times))]
     if (starts.length === 1) add('cancelled', about.length > 1 ? listKey('cancelled', about[0].id, told) : `cancelled:${about[0].id}`, about, told, starts)
     else add('stopped', listKey('stopped', series, Object.fromEntries(off.map(x => [x.a.id, x.times.join()]))), about, told, starts)
   }
@@ -172,10 +205,9 @@ export function textsToSend(s: State, nowDate: Date, f = index(s)): TextItem[] {
   for (const a of recent) {
     if (!active(a)) { done.add(a.id); continue }
     if (a.status === 'ready' && daysBetween(a.start, now) <= 1 && !done.has(a.id)) {
-      // Pets that came together go home together, so this waits until the last of them is done.
-      const all = a.family ? f.family.get(visitKey(a))! : [a], here = all.filter(x => x.status === 'ready'), key = a.family ? `ready:${a.family}:${a.start}` : `ready:${a.id}`, t = f.texts.get(key)
-      for (const x of here) done.add(x.id)
-      if (!all.some(x => x.status === 'checked_in') && (!t || t.outcome === 'opened')) add('ready', key, here)
+      const all = a.family ? f.family.get(visitKey(a))!.filter(active) : [a]
+      for (const x of all) if (x.status === 'ready') done.add(x.id)
+      out.push(...pickupTexts(s, f, all))
     }
     const news = newsOf(f, a, now)
     if (!news) continue

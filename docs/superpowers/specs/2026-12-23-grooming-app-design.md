@@ -99,4 +99,7 @@ Requested by the shop: one booking for all of a client's pets coming at once.
 - They share one arrival time. The shop is blocked for all their lengths added up, one after another, and they take one place whatever "pets at once" says **(my call)**.
 - The client gets one text naming all of them, for booking, moves, reminders, cancellations and pickup. The pickup text waits until the last one is ready.
 - Moving and cancelling ask "all of them" or "just this one". Checking in acts on all of them. Works with repeat visits.
+- A pet that was moved away can come back to the same time and joins the others again, if the whole visit fits.
+- "This and all later ones" for all pets covers every later date any of them is on.
+- A pickup text remembers which pets it named, so one that arrives later gets its own.
 - In the data each pet still has its own appointment. They share a `family` number, and count as together while they start at the same time.

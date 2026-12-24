@@ -76,17 +76,16 @@ export function NextStep({ a, now }: { a: Appt; now: Date }) {
   if (here.length > 1) out.push(<div class="act" key="here">{here.map(x => <Btn key={x.id} run={() => set([x], 'ready')}>{nameOf(x)} is ready</Btn>)}</div>)
   if (here.length === 1) {
     // The last one done: everyone who is ready goes in the same pickup text.
-    const [x] = here, { key, body } = readyText(s, [...ready, x]), label = several ? `${nameOf(x)} is ready` : 'Ready'
-    out.push(<div class="act" key="last">{client.prefersCall || s.texts.some(t => t.key === key) ? <Btn kind="main" run={() => set([x], 'ready')}>{label}</Btn>
-      : <a class="btn main" href={textLink(client.phone, body)} onClick={() => attempt(() => store.update(d => {
+    const [x] = here, t = client.prefersCall ? null : readyText(s, x), label = several ? `${nameOf(x)} is ready` : 'Ready'
+    out.push(<div class="act" key="last">{!t ? <Btn kind="main" run={() => set([x], 'ready')}>{label}</Btn>
+      : <a class="btn main" href={textLink(client.phone, t.body)} onClick={() => attempt(() => store.update(d => {
         if (canChange(x.status, 'ready')) setStatus(d, x.id, 'ready', new Date())
-        const pets = [...ready, x].map(y => getPet(s, y.petId))
-        logText(d, { key, kind: 'ready', client, pet: pets[0], pets, appt: x, body, by: 'text', opened: true }, 'opened', new Date())
+        logText(d, t, 'opened', new Date())
       }))}>{label}, text {client.firstName}</a>}</div>)
   }
   if (ready.length) {
-    const t = texts.find(t => t.kind === 'ready' && ready.some(x => x.id === t.appt?.id))
-    out.push(<div key="ready">{t && <TextAction item={t} />}<div class="act"><Btn kind={t || here.length ? 'plain' : 'main'} run={() => set(ready, 'done')}>Picked up{ready.length < all.length ? who(ready) : ''}</Btn></div></div>)
+    const list = texts.filter(t => t.kind === 'ready' && ready.some(x => t.told ? t.told[x.id] : x.id === t.appt?.id))
+    out.push(<div key="ready">{list.map(t => <TextAction key={t.key} item={t} />)}<div class="act"><Btn kind={list.length || here.length ? 'plain' : 'main'} run={() => set(ready, 'done')}>Picked up{ready.length < all.length ? who(ready) : ''}</Btn></div></div>)
   }
   return out.length ? <>{out}</> : null
 }

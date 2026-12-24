@@ -1,5 +1,6 @@
 import { newId, type Pet, type State, type TextLog } from './state'
 import { joinTexts, uidOf } from './told'
+import { readyKey } from './texts'
 
 /** Each saved thing travels on its own, under a key such as 'pet:123'. A null value means deleted. */
 export interface Incoming { k: string; rev: number; value: any }
@@ -103,7 +104,7 @@ export function addFrom(s: State, old: State): { clients: number; pets: number; 
     const pet = pets.get(t.petId), apptId = t.apptId && visits.get(t.apptId)
     if (!pet || (t.apptId && !apptId)) continue
     const from = t.kind === 'rebook' ? t.petId : t.apptId, to = t.kind === 'rebook' ? pet.id : apptId
-    const key = t.kind === 'series' || t.kind === 'stopped' ? t.key : t.key.replace(`:${from}`, `:${to}`)
+    const key = t.kind === 'ready' && t.told ? readyKey(Object.keys(t.told).flatMap(id => visits.get(Number(id)) ?? [])) : t.kind === 'series' || t.kind === 'stopped' ? t.key : t.key.replace(`:${from}`, `:${to}`)
     if (haveText.has(key)) continue
     haveText.add(key)
     if (!t.uid) renamed.set(uidOf(t), uidOf({ ...t, key }))

@@ -3,7 +3,7 @@ import { blockEnd, canChange, canMove, doubleBooked, move, moveTogether, openTim
 import { dollars, formatPhone, fullName, getAppt, getClient, getPet, parseDollars, petNames, Problem, serviceNames, type Appt } from '../logic/state'
 import { addDays, dateLabel, dateOf, lengthLabel, stamp, timeLabel, timeOf } from '../logic/time'
 import { apptLink, Area, attempt, Avatar, Btn, Check, Confirm, Field, KIND_LABEL, Page, say, STATUS, Tag, TextAction, useData, useNow, useStore, useTexts, Warn } from './pieces'
-import { cancelLater, laterIn, moveLater, planMove, seriesOf } from '../logic/series'
+import { cancelLater, laterDates, moveLater, planMove, seriesOf } from '../logic/series'
 import { clashWarning, NextStep } from './today'
 
 const BACK: Partial<Record<Appt['status'], [Appt['status'], string]>> = {
@@ -14,11 +14,11 @@ const BACK: Partial<Record<Appt['status'], [Appt['status'], string]>> = {
 export function ApptPage({ id }: { id: number }) {
   const s = useData(), store = useStore(), now = useNow(), texts = useTexts(now)
   const a = getAppt(s, id), pet = getPet(s, a.petId), client = getClient(s, pet.clientId)
-  const text = a.status === 'ready' ? undefined : texts.find(t => t.appt?.id === a.id || (t.told && t.told[a.id] !== undefined))
+  const text = texts.find(t => t.kind !== 'ready' && (t.appt?.id === a.id || (t.told && t.told[a.id] !== undefined)))
   const set = (to: Appt['status']) => attempt(() => store.update(d => setStatus(d, a.id, to, new Date())))
-  const visits = seriesOf(s, a), later = laterIn(s, a), more = later.length > 1 && a.series
+  const visits = seriesOf(s, a)
   const family = together(s, a), mates = family.filter(x => x !== a), coming = [a, ...mates.filter(canMove)], all = petNames(coming.map(x => getPet(s, x.petId)))
-  const [scope, setScope] = useState<Scope>('one'), [who, setWho] = useState<Who>('all'), whole = who === 'all' && coming.length > 1, named = whole ? all : pet.name, [tell, setTell] = useState(true), [saves, setSaves] = useState(0), back = BACK[a.status]
+  const [scope, setScope] = useState<Scope>('one'), [who, setWho] = useState<Who>('all'), whole = who === 'all' && coming.length > 1, named = whole ? all : pet.name, later = laterDates(s, a, whole), more = !!a.series && later.length > 1, [tell, setTell] = useState(true), [saves, setSaves] = useState(0), back = BACK[a.status]
   return <Page title={pet.name} back={`/day/${dateOf(a.start)}`} sub={`${dateLabel(a.start)}, ${timeLabel(a.start)} to ${timeLabel(blockEnd(s, a))}`} action={<Tag status={a.status} />}>
     <Warn items={[...clashWarning(doubleBooked(s, a)), ...warnings(pet, dateOf(a.start))]} />
     {text && <section class="note"><h2>{KIND_LABEL[text.kind]} {text.by}</h2><p class="wording">{text.body}</p><TextAction item={text} /></section>}
@@ -79,14 +79,14 @@ const ScopePick = ({ n, value, onPick }: { n: number; value: Scope; onPick: (v: 
   {([['one', 'Just this visit'], ['later', n === 2 ? 'This and the later one' : `This and all ${n - 1} later ones`]] as const).map(([v, t]) => <label class="chip" key={v}><input type="radio" name={group} checked={value === v} onChange={() => onPick(v)} /><span>{t}</span></label>)}</div></fieldset> }
 
 function Move({ a, now }: { a: Appt; now: Date }) {
-  const s = useData(), store = useStore(), pet = getPet(s, a.petId), client = getClient(s, pet.clientId), later = laterIn(s, a), more = !!a.series && later.length > 1
+  const s = useData(), store = useStore(), pet = getPet(s, a.petId), client = getClient(s, pet.clientId)
   const coming = [a, ...together(s, a).filter(x => x !== a && canMove(x))], family = coming.length > 1, names = petNames(coming.map(x => getPet(s, x.petId)))
-  const [f, set] = useState({ date: dateOf(a.start), time: timeOf(a.start), minutes: String(a.minutes), tell: true }), [scope, setScope] = useState<Scope>('one'), all = more && scope === 'later'
-  const [who, setWho] = useState<Who>('all'), whole = family && who === 'all', moving = whole ? coming : [a]
+  const [f, set] = useState({ date: dateOf(a.start), time: timeOf(a.start), minutes: String(a.minutes), tell: true }), [scope, setScope] = useState<Scope>('one')
+  const [who, setWho] = useState<Who>('all'), whole = family && who === 'all', moving = whole ? coming : [a], later = laterDates(s, a, whole), more = !!a.series && later.length > 1
   const to = { date: f.date, time: f.time, minutes: f.minutes.trim() ? Number(f.minutes) : NaN }
   // Whatever moves too doesn't count as taken.
-  const gone = new Set((all ? later : [a]).flatMap(x => whole ? together(s, x) : [x]).map(x => x.id))
-  const times = openTimes(s, { petId: moving.map(x => x.petId), date: f.date, minutes: to.minutes + moving.slice(1).reduce((n, x) => n + x.minutes, 0), ignore: gone }, now)
+  const all = more && scope === 'later', gone = new Set((all ? later.flat() : moving).map(x => x.id))
+  const times = openTimes(s, { petId: moving.map(x => x.petId), date: f.date, minutes: to.minutes + moving.slice(1).reduce((n, x) => n + x.minutes, 0), ignore: gone, family: a.family }, now)
   let plan: ReturnType<typeof planMove> | string = []
   if (all) try { plan = planMove(s, a.id, to, now, whole) } catch (e) { if (!(e instanceof Problem)) throw e; plan = e.message }
   const stay = typeof plan === 'string' ? 0 : plan.filter(v => v.problem).length
