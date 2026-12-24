@@ -121,11 +121,11 @@ export function ServiceForm({ id }: { id?: number }) {
 }
 
 export function Wording() {
-  const s = useData(), store = useStore(), [opened] = useState(s.settings.wording), [f, set] = useState({ ...s.settings.wording })
-  const sample = { client: 'Dana', pet: 'Bella', shop: s.settings.shopName, date: 'Tue Jan 12', time: '2:00 PM', confirm: 'Reply YES to confirm. ' }
+  const s = useData(), store = useStore(), [opened] = useState({ ...WORDING, ...s.settings.wording }), [f, set] = useState(opened)
+  const sample = { client: 'Dana', pet: 'Bella', shop: s.settings.shopName, date: 'Tue Jan 12', time: '2:00 PM', confirm: 'Reply YES to confirm. ', dates: 'Tue Jan 12, Tue Feb 23 and Tue Apr 6, all at 2:00 PM' }
   const save = () => attempt(async () => { await store.update(d => { for (const k of KINDS) if (f[k] !== opened[k]) saveWording(d, k, f[k]) }); say('Wording saved'); go('/settings') })
   return <Page title="Text wording" back="/settings">
-    <p class="hint">The app fills in {PLACEHOLDERS.map(p => `{${p}}`).join(', ')}. {'{confirm}'} becomes “Reply YES to confirm.” and disappears once they have.</p>
+    <p class="hint">The app fills in {PLACEHOLDERS.map(p => `{${p}}`).join(', ')}. {'{confirm}'} becomes “Reply YES to confirm.” and disappears once they have. {'{dates}'} is only for repeat visits.</p>
     {KINDS.map((k: Kind) => <section class="note" key={k}><Area label={KIND_LABEL[k]} value={f[k]} onText={v => set({ ...f, [k]: v })} />
       <p class="wording">{fillWording(f[k], sample)}</p>{f[k] !== WORDING[k] && <Btn onClick={() => set({ ...f, [k]: WORDING[k] })}>Use the original</Btn>}</section>)}
     <Btn kind="main" class="wide" run={save}>Save wording</Btn>

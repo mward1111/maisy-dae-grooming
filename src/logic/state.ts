@@ -2,7 +2,7 @@ import { stamp } from './time'
 
 export const SIZES = ['small', 'medium', 'large', 'xlarge'] as const
 export const COATS = ['short', 'long', 'curly', 'double'] as const
-export const KINDS = ['booked', 'moved', 'reminder', 'nudge', 'cancelled', 'ready', 'rebook'] as const
+export const KINDS = ['booked', 'moved', 'reminder', 'nudge', 'cancelled', 'ready', 'rebook', 'series', 'stopped'] as const
 export type Size = (typeof SIZES)[number]
 export type Coat = (typeof COATS)[number]
 export type Kind = (typeof KINDS)[number]
@@ -33,6 +33,10 @@ export interface Appt {
   timeSetAt: string
   /** Whether to offer the booked, moved or cancelled text. */
   tell: boolean
+  /** Shared by the visits of one repeating booking. */
+  series?: number
+  /** This visit's text speaks for the whole repeating booking. */
+  list?: boolean
 }
 /** 'opened' means the messages app was opened, but nobody has said whether the text went. */
 export type Outcome = 'opened' | 'sent' | 'skipped'
@@ -42,7 +46,8 @@ export interface TextLog {
 }
 export interface Settings {
   shopName: string; openTime: string; closeTime: string; closedDays: number[]
-  capacity: number; remindDays: number; wording: Record<Kind, string>; lastBackup: string | null
+  capacity: number; remindDays: number; /** Only what the shop has. A kind added later is missing here until someone edits it. */
+  wording: Partial<Record<Kind, string>>; lastBackup: string | null
   /** Thousandths of a percent: 8250 is 8.25%. */
   taxRate: number
   alerts: { texts: boolean; textsTime: string; before: number }
@@ -69,7 +74,12 @@ export const WORDING: Record<Kind, string> = {
   cancelled: "Hi {client}, {pet}'s appointment at {shop} on {date} at {time} is cancelled. Text back to rebook.",
   ready: 'Hi {client}, {pet} is all done and ready for pickup at {shop}!',
   rebook: 'Hi {client}, {pet} is due for a groom at {shop}. Text back and we will find a time.',
+  series: "Hi {client}, here are {pet}'s visits at {shop}: {dates}. Need to change one? Just text back.",
+  stopped: "Hi {client}, {pet}'s visits at {shop} from {date} on are cancelled. Text back to rebook.",
 }
+export const wordingOf = (s: State, kind: Kind) => s.settings.wording[kind] ?? WORDING[kind]
+/** The kinds every version has known. Filling in newer ones would look like an edit made on this device. */
+const FIRST = Object.fromEntries(Object.entries(WORDING).filter(([k]) => k !== 'series' && k !== 'stopped')) as Partial<Record<Kind, string>>
 
 const sizes = (minutes: number[], price: number[]) =>
   Object.fromEntries(SIZES.map((z, i) => [z, { minutes: minutes[i], price: price[i] * 100 }])) as Service['sizes']
@@ -89,7 +99,7 @@ export const emptyState = (): State => ({
   version: VERSION, ready: false, sample: false,
   settings: {
     shopName: 'Maisy Dae Grooming', openTime: '08:00', closeTime: '18:00', closedDays: [0],
-    capacity: 1, remindDays: 2, wording: { ...WORDING }, lastBackup: null,
+    capacity: 1, remindDays: 2, wording: { ...FIRST }, lastBackup: null,
     taxRate: 0, alerts: { texts: true, textsTime: '08:30', before: 0 }, calendar: null, zone: null,
   },
   clients: [], pets: [], services: starterServices(), appts: [], texts: [],

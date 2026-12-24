@@ -72,6 +72,8 @@ main { padding: 16px 16px 40px; }
 .history li { display: grid; padding: 10px 0; } .history span { color: var(--soft); } .list + .btn { margin-top: 14px; }
 .queue > li { padding: 16px 0; border-bottom: 1px solid var(--line); } .kind { font-weight: 700; color: var(--teal); text-align: right; }
 .wording { margin: 10px 0; padding: 10px 14px; border-radius: 16px 16px 16px 4px; background: var(--teal-pale); max-width: 60ch; user-select: text; -webkit-user-select: text; }
+.repeat { padding: 4px 0 8px; border-bottom: 1px solid var(--line); margin-bottom: 8px; } .plan { margin: 8px 0 12px; } .plan li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 10px; padding: 8px 0; border-top: 1px solid var(--line); } .plan li > p, .plan li > .pair { grid-column: 1 / -1; margin: 2px 0 6px; } .plan .skip { opacity: .6; }
+.bad { color: var(--red); font-weight: 600; } .repeats .item[aria-current] b { color: var(--teal); }
 .note { padding: 4px 0 8px; margin-bottom: 12px; border-bottom: 1px solid var(--line); } .note h2 { margin: 8px 0; }
 .empty { padding: 28px 0; } .empty h2 { margin-top: 0; }
 .chosen { margin-bottom: 8px; } .who-line { display: flex; align-items: center; gap: 10px; }

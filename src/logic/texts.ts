@@ -1,12 +1,13 @@
-import { endOf } from './booking'
-import { getClient, getPet, KINDS, Problem, type Appt, type Client, type Kind, type Outcome, type Pet, type State, type TextLog } from './state'
+import { canMove, endOf, seriesOf } from './booking'
+import { getClient, getPet, KINDS, Problem, wordingOf, type Appt, type Client, type Kind, type Outcome, type Pet, type State, type TextLog } from './state'
 import { addDays, dateLabel, dateOf, daysBetween, stamp, timeLabel } from './time'
 
-export const PLACEHOLDERS = ['client', 'pet', 'shop', 'date', 'time', 'confirm'] as const
+export const PLACEHOLDERS = ['client', 'pet', 'shop', 'date', 'time', 'confirm', 'dates'] as const
 const CONFIRM = 'Reply YES to confirm. '
 
 export const KIND_LABEL: Record<Kind, string> = {
   booked: 'Booking', moved: 'New time', reminder: 'Reminder', nudge: 'No reply yet', cancelled: 'Cancelled', ready: 'Ready for pickup', rebook: 'Due back',
+  series: 'Repeat visits', stopped: 'Repeat cancelled',
 }
 
 export interface TextItem {
@@ -20,11 +21,21 @@ export function fillWording(wording: string, values: Record<(typeof PLACEHOLDERS
   return wording.replace(/\{(\w+)\}/g, (all, k) => (k in values ? values[k as 'pet'] : all)).replace(/ {2,}/g, ' ').trim()
 }
 
-export function writeText(s: State, kind: Kind, petId: number, a?: Appt): string {
+/** "Tue Jan 12, Tue Feb 23 and Tue Apr 6, all at 10:00 AM", kept short enough to text. */
+function listDates(list: Appt[]): string {
+  const same = list.every(a => a.start.slice(11) === list[0].start.slice(11)), most = 8
+  const words = list.slice(0, most).map(a => dateLabel(a.start) + (same ? '' : ` at ${timeLabel(a.start)}`))
+  const left = list.length - most, last = list.at(-1)!
+  const all = left > 0 ? `${words.join(', ')} and ${left} more until ${dateLabel(last.start)}` : words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0]
+  return same ? `${all}, ${list.length > 1 ? 'all ' : ''}at ${timeLabel(list[0].start)}` : all
+}
+
+export function writeText(s: State, kind: Kind, petId: number, a?: Appt, now = ''): string {
   const pet = getPet(s, petId)
-  return fillWording(s.settings.wording[kind], {
+  return fillWording(wordingOf(s, kind), {
     client: getClient(s, pet.clientId).firstName, pet: pet.name, shop: s.settings.shopName,
     date: a ? dateLabel(a.start) : '', time: a ? timeLabel(a.start) : '',
+    dates: a && kind === 'series' ? listDates(seriesOf(s, a).filter(x => canMove(x) && x.start > now)) : '',
     confirm: a?.status === 'unconfirmed' ? CONFIRM : '',
   })
 }
@@ -33,10 +44,10 @@ export function writeText(s: State, kind: Kind, petId: number, a?: Appt): string
 interface Found { texts: Map<string, TextLog>; pets: Map<number, Pet> }
 const index = (s: State): Found => ({ texts: new Map(s.texts.map(t => [t.key, t])), pets: new Map(s.pets.map(p => [p.id, p])) })
 
-function item(s: State, f: Found, kind: Kind, key: string, petId: number, a?: Appt): TextItem {
+function item(s: State, f: Found, kind: Kind, key: string, petId: number, a?: Appt, now = ''): TextItem {
   const pet = getPet(s, petId), client = getClient(s, pet.clientId)
   return {
-    key, kind, client, pet, appt: a, body: writeText(s, kind, petId, a),
+    key, kind, client, pet, appt: a, body: writeText(s, kind, petId, a, now),
     by: client.prefersCall ? 'call' : 'text', opened: f.texts.get(key)?.outcome === 'opened',
   }
 }
@@ -44,27 +55,28 @@ function item(s: State, f: Found, kind: Kind, key: string, petId: number, a?: Ap
 /** The one text this appointment needs now, if any. */
 function textFor(s: State, f: Found, a: Appt, now: string): TextItem | null {
   if (!f.pets.get(a.petId)?.active) return null
-  const key = (k: Kind) => (k === 'ready' || k === 'cancelled' ? `${k}:${a.id}` : `${k}:${a.id}:${a.moves}`)
+  const key = (k: Kind) => (k === 'ready' || k === 'cancelled' || k === 'stopped' ? `${k}:${a.id}` : `${k}:${a.id}:${a.moves}`)
   const handled = (k: Kind) => { const t = f.texts.get(key(k)); return t && t.outcome !== 'opened' ? t : undefined }
-  const offer = (k: Kind) => (handled(k) ? null : item(s, f, k, key(k), a.petId, a))
+  const offer = (k: Kind) => (handled(k) ? null : item(s, f, k, key(k), a.petId, a, now))
 
   if (a.status === 'ready') return daysBetween(a.start, now) <= 1 ? offer('ready') : null
   if (a.start <= now) return null
-  if (a.status === 'cancelled') return a.tell ? offer('cancelled') : null
+  if (a.status === 'cancelled') return a.tell ? offer(a.list ? 'stopped' : 'cancelled') : null
   if (a.status !== 'unconfirmed' && a.status !== 'confirmed') return null
 
   const days = daysBetween(now, a.start)
   const { remindDays } = s.settings
   const wantsReminder = daysBetween(a.timeSetAt, a.start) > remindDays
-  const first: Kind = a.moves ? 'moved' : 'booked'
-  const asked = wantsReminder && days <= remindDays ? 'reminder' : first
+  const first: Kind = a.list ? 'series' : a.moves ? 'moved' : 'booked'
+  // The list tells of later visits too, so it goes out even when the first reminder is already due.
+  const asked = wantsReminder && days <= remindDays && !(first === 'series' && a.tell && !handled('series')) ? 'reminder' : first
   if (!handled(asked) && (asked === 'reminder' || a.tell)) return offer(asked)
   const last = handled(asked)
-  if (days === 1 && a.status === 'unconfirmed' && last?.outcome === 'sent' && dateOf(last.at) < dateOf(now)) return offer('nudge')
+  if (days === 1 && asked !== 'series' && a.status === 'unconfirmed' && last?.outcome === 'sent' && dateOf(last.at) < dateOf(now)) return offer('nudge')
   return null
 }
 
-const URGENCY: Kind[] = ['ready', 'cancelled', 'moved', 'nudge', 'reminder', 'booked']
+const URGENCY: Kind[] = ['ready', 'cancelled', 'stopped', 'moved', 'series', 'nudge', 'reminder', 'booked']
 export function textsToSend(s: State, nowDate: Date, f = index(s)): TextItem[] {
   const now = stamp(nowDate), from = addDays(dateOf(now), -2)
   return s.appts
@@ -89,6 +101,7 @@ export function saveWording(s: State, kind: Kind, body: string) {
   if (!body.trim()) throw new Problem("The wording can't be empty.")
   const bad = [...body.matchAll(/\{(.*?)\}/g)].find(m => !(PLACEHOLDERS as readonly string[]).includes(m[1]))
   if (bad) throw new Problem(`${bad[0]} isn't a word the app can fill in.`)
+  if (kind !== 'series' && body.includes('{dates}')) throw new Problem('{dates} only works in the text about repeat visits.')
   s.settings.wording[kind] = body.trim()
 }
 

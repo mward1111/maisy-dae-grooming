@@ -32,11 +32,11 @@ export function suggest(s: State, petId: number, serviceIds: number[]) {
 }
 
 /** Why this time can't be used, or null. */
-function clash(s: State, petId: number, start: string, minutes: number, ignoreId?: number): string | null {
+export function problemAt(s: State, petId: number, start: string, minutes: number, ignore?: ReadonlySet<number>): string | null {
   const end = addMinutes(start, minutes)
   // Comparing text is quick and rules out nearly everything; no visit is longer than a day.
   const from = addMinutes(start, -1440)
-  const others = s.appts.filter(a => a.start < end && a.start > from && a.id !== ignoreId && a.status !== 'cancelled' && a.status !== 'no_show' && endOf(a) > start)
+  const others = s.appts.filter(a => a.start < end && a.start > from && !ignore?.has(a.id) && a.status !== 'cancelled' && a.status !== 'no_show' && endOf(a) > start)
   if (others.some(a => a.petId === petId)) return `${getPet(s, petId).name} already has an appointment then.`
   // The busiest moment is always when some appointment starts.
   const moments = [start, ...others.map(a => a.start).filter(t => t > start)]
@@ -45,7 +45,7 @@ function clash(s: State, petId: number, start: string, minutes: number, ignoreId
 }
 
 /** True if this visit no longer fits, which happens when two devices book while offline. */
-export const doubleBooked = (s: State, a: Appt) => canMove(a) && clash(s, a.petId, a.start, a.minutes, a.id) !== null
+export const doubleBooked = (s: State, a: Appt) => canMove(a) && problemAt(s, a.petId, a.start, a.minutes, new Set([a.id])) !== null
 
 function checkTime(s: State, i: { petId: number; date: string; time: string; minutes: number }, now: Date, ignoreId?: number) {
   if (!validDate(i.date)) throw new Problem('Pick a day.')
@@ -53,7 +53,7 @@ function checkTime(s: State, i: { petId: number; date: string; time: string; min
   if (!Number.isInteger(i.minutes) || i.minutes < 5 || i.minutes > 600) throw new Problem('Length must be 5 to 600 minutes.')
   if (i.date < dateOf(stamp(now))) throw new Problem('That day has already passed.')
   const start = `${i.date}T${i.time}`
-  const why = clash(s, i.petId, start, i.minutes, ignoreId)
+  const why = problemAt(s, i.petId, start, i.minutes, ignoreId === undefined ? undefined : new Set([ignoreId]))
   if (why) throw new Problem(why)
   return start
 }
@@ -83,17 +83,40 @@ export function move(s: State, id: number, i: { date: string; time: string; minu
   if (!canMove(a)) throw new Problem('Only an upcoming appointment can be moved.')
   const start = checkTime(s, { ...i, petId: a.petId }, now, id)
   a.minutes = i.minutes
-  if (start !== a.start) Object.assign(a, { start, status: 'unconfirmed', moves: a.moves + 1, timeSetAt: stamp(now), tell: i.tell })
+  if (start !== a.start) {
+    const waiting = unsentList(s, a)
+    Object.assign(a, { start, status: 'unconfirmed', moves: a.moves + 1, timeSetAt: stamp(now) })
+    // A list of visits that hasn't been sent yet will show the new time by itself.
+    if (!waiting) { a.tell = i.tell; delete a.list } else if (waiting !== a) a.tell = false
+  }
   return a
 }
 
 export function setStatus(s: State, id: number, to: Status, _now: Date, tell = true): Appt {
   const a = getAppt(s, id)
   if (!canChange(a.status, to)) throw new Problem('This appointment has already changed. Check its status and try again.')
+  return changeStatus(s, a, to, tell)
+}
+export function changeStatus(s: State, a: Appt, to: Status, tell: boolean): Appt {
+  const waiting = to === 'cancelled' ? unsentList(s, a) : null
   a.status = to
-  if (to === 'cancelled') a.tell = tell
+  if (to !== 'cancelled') return a
+  a.tell = tell && !waiting
+  delete a.list
+  // The client hasn't been sent the list yet, so another visit takes over sending it, without this one.
+  const next = waiting === a && seriesOf(s, a).find(canMove)
+  if (next) { next.tell = true; if (seriesOf(s, a).filter(canMove).length > 1) next.list = true }
   return a
 }
+
+/** The visits of a repeating booking that are still on, in order. */
+export const seriesOf = (s: State, a: Appt) =>
+  a.series ? s.appts.filter(x => x.series === a.series && x.status !== 'cancelled').sort((x, y) => x.start.localeCompare(y.start)) : [a]
+/** This visit and the ones after it that can still change. */
+export const laterIn = (s: State, a: Appt) => seriesOf(s, a).filter(x => canMove(x) && x.start >= a.start)
+/** The visit holding a list of dates that hasn't been sent to the client yet. */
+export const unsentList = (s: State, a: Appt) =>
+  a.series ? seriesOf(s, a).find(x => x.list && x.tell && canMove(x) && !s.texts.some(t => t.key === `series:${x.id}:${x.moves}`)) ?? null : null
 
 export function openTimes(s: State, i: { petId: number; date: string; minutes: number; ignoreId?: number }, now: Date): string[] {
   const { openTime, closeTime, closedDays } = s.settings
@@ -101,7 +124,7 @@ export function openTimes(s: State, i: { petId: number; date: string; minutes: n
   const out: string[] = [], close = `${i.date}T${closeTime}`, from = addDays(i.date, -1), to = addDays(i.date, 2)
   const near = { ...s, appts: s.appts.filter(a => a.start >= from && a.start < to) }
   for (let t = `${i.date}T${openTime}`; addMinutes(t, i.minutes) <= close; t = addMinutes(t, 30))
-    if (t >= stamp(now) && !clash(near, i.petId, t, i.minutes, i.ignoreId)) out.push(timeOf(t))
+    if (t >= stamp(now) && !problemAt(near, i.petId, t, i.minutes, i.ignoreId === undefined ? undefined : new Set([i.ignoreId]))) out.push(timeOf(t))
   return out
 }
 

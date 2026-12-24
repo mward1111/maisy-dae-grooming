@@ -2,7 +2,8 @@ import { useState } from 'preact/hooks'
 import { canChange, canMove, doubleBooked, endOf, move, openTimes, setStatus, taxFor, warnings } from '../logic/booking'
 import { dollars, formatPhone, fullName, getAppt, getClient, getPet, parseDollars, Problem, serviceNames, type Appt } from '../logic/state'
 import { addDays, dateLabel, dateOf, lengthLabel, stamp, timeLabel, timeOf } from '../logic/time'
-import { Area, attempt, Avatar, Btn, Check, Confirm, Field, KIND_LABEL, Page, say, Tag, TextAction, useData, useNow, useStore, useTexts, Warn } from './pieces'
+import { apptLink, Area, attempt, Avatar, Btn, Check, Confirm, Field, KIND_LABEL, Page, say, STATUS, Tag, TextAction, useData, useNow, useStore, useTexts, Warn } from './pieces'
+import { cancelLater, laterIn, moveLater, planMove, seriesOf } from '../logic/series'
 import { clashWarning, NextStep } from './today'
 
 const BACK: Partial<Record<Appt['status'], [Appt['status'], string]>> = {
@@ -15,11 +16,14 @@ export function ApptPage({ id }: { id: number }) {
   const a = getAppt(s, id), pet = getPet(s, a.petId), client = getClient(s, pet.clientId)
   const text = a.status === 'ready' ? undefined : texts.find(t => t.appt?.id === a.id)
   const set = (to: Appt['status'], tell = true) => attempt(() => store.update(d => setStatus(d, a.id, to, new Date(), tell)))
-  const [tell, setTell] = useState(true), [saves, setSaves] = useState(0), back = BACK[a.status]
+  const visits = seriesOf(s, a), later = laterIn(s, a), more = later.length > 1 && a.series
+  const [scope, setScope] = useState<Scope>('one'), [tell, setTell] = useState(true), [saves, setSaves] = useState(0), back = BACK[a.status]
   return <Page title={pet.name} back={`/day/${dateOf(a.start)}`} sub={`${dateLabel(a.start)}, ${timeLabel(a.start)} to ${timeLabel(endOf(a))}`} action={<Tag status={a.status} />}>
     <Warn items={[...clashWarning(doubleBooked(s, a)), ...warnings(pet, dateOf(a.start))]} />
     {text && <section class="note"><h2>{KIND_LABEL[text.kind]} {text.by}</h2><p class="wording">{text.body}</p><TextAction item={text} /></section>}
     <NextStep a={a} now={now} />
+    {a.series && visits.length > 1 && <details class="repeats"><summary>{visits.includes(a) ? `Visit ${visits.indexOf(a) + 1} of ${visits.length} in a repeating booking` : 'Part of a repeating booking'}</summary>
+      <ul class="list">{visits.map(v => <li key={v.id}><a class="item" href={apptLink(v)} aria-current={v === a ? 'true' : undefined}><span><b>{dateLabel(v.start)}, {v.start.slice(0, 4)} at {timeLabel(v.start)}</b><span>{STATUS[v.status]}{v === a && '. This visit'}</span></span></a></li>)}</ul></details>}
     <dl>
       <div><dt>Services</dt><dd>{serviceNames(s, a.serviceIds)}</dd></div>
       <div><dt>Length and price</dt><dd>{lengthLabel(a.minutes)}, {dollars(a.price)}{a.tax > 0 && ` + ${dollars(a.tax)} tax = ${dollars(a.price + a.tax)}`}</dd></div>
@@ -34,7 +38,9 @@ export function ApptPage({ id }: { id: number }) {
       {canChange(a.status, 'no_show') && a.start <= stamp(now) && <Btn run={() => set('no_show')}>No-show</Btn>}
       {back && <Btn run={() => set(back[0])}>{back[1]}</Btn>}
     </div>
-    {canChange(a.status, 'cancelled') && <Confirm label="Cancel appointment" question={`Cancel ${pet.name} on ${dateLabel(a.start)}? This can't be undone.`} yes="Cancel appointment" run={() => set('cancelled', tell)}>
+    {canChange(a.status, 'cancelled') && <Confirm label="Cancel appointment" question={scope === 'later' && more ? `Cancel ${pet.name} on ${dateLabel(a.start)} and the ${later.length - 1} after it? This can't be undone.` : `Cancel ${pet.name} on ${dateLabel(a.start)}? This can't be undone.`}
+      yes={scope === 'later' && more ? `Cancel ${later.length} appointments` : 'Cancel appointment'} run={() => scope === 'later' && more ? attempt(async () => { const n = await store.update(d => cancelLater(d, a.id, new Date(), tell)); say(`Cancelled ${n} appointments`) }) : set('cancelled', tell)}>
+      {more && <ScopePick n={later.length} value={scope} onPick={setScope} />}
       <Check label={`Then let ${client.firstName} know`} checked={tell} onCheck={setTell} /></Confirm>}
   </Page>
 }
@@ -59,22 +65,40 @@ function Details({ a, saved }: { a: Appt; saved: () => void }) {
     <Btn run={save}>Save notes and price</Btn></details>
 }
 
+type Scope = 'one' | 'later'
+const ScopePick = ({ n, value, onPick }: { n: number; value: Scope; onPick: (v: Scope) => void }) => <fieldset><legend>Which visits?</legend><div class="chips">
+  {([['one', 'Just this visit'], ['later', n === 2 ? 'This and the later one' : `This and all ${n - 1} later ones`]] as const).map(([v, t]) => <label class="chip" key={v}><input type="radio" name="scope" checked={value === v} onChange={() => onPick(v)} /><span>{t}</span></label>)}</div></fieldset>
+
 function Move({ a, now }: { a: Appt; now: Date }) {
-  const s = useData(), store = useStore(), client = getClient(s, getPet(s, a.petId).clientId)
-  const [f, set] = useState({ date: dateOf(a.start), time: timeOf(a.start), minutes: String(a.minutes), tell: true })
-  const times = openTimes(s, { petId: a.petId, date: f.date, minutes: Number(f.minutes), ignoreId: a.id }, now)
+  const s = useData(), store = useStore(), client = getClient(s, getPet(s, a.petId).clientId), later = laterIn(s, a), more = !!a.series && later.length > 1
+  const [f, set] = useState({ date: dateOf(a.start), time: timeOf(a.start), minutes: String(a.minutes), tell: true }), [scope, setScope] = useState<Scope>('one'), all = more && scope === 'later'
+  const to = { date: f.date, time: f.time, minutes: f.minutes.trim() ? Number(f.minutes) : NaN }
+  // Later visits move too, so their old times don't count as taken.
+  const near = all ? { ...s, appts: s.appts.filter(x => !later.includes(x)) } : s
+  const times = openTimes(near, { petId: a.petId, date: f.date, minutes: to.minutes, ignoreId: a.id }, now)
+  let plan: ReturnType<typeof planMove> | string = []
+  if (all) try { plan = planMove(s, a.id, to, now) } catch (e) { if (!(e instanceof Problem)) throw e; plan = e.message }
+  const stay = typeof plan === 'string' ? 0 : plan.filter(v => v.problem).length
   const save = () => attempt(async () => {
     const before = a.start
-    const b = await store.update(d => move(d, a.id, { ...f, minutes: Number(f.minutes) }, new Date()))
-    say(b.start === before ? 'Saved' : `Moved to ${dateLabel(b.start)} at ${timeLabel(b.start)}`)
+    if (all) {
+      const { moved, left } = await store.update(d => moveLater(d, a.id, { ...to, tell: f.tell }, new Date()))
+      say(left.length ? `Moved ${moved}. Still at the old time: ${left.map(dateLabel).join(', ')}` : `Moved ${moved} visits`, left.length > 0)
+    } else {
+      const b = await store.update(d => move(d, a.id, { ...to, tell: f.tell }, new Date()))
+      say(b.start === before ? 'Saved' : `Moved to ${dateLabel(b.start)} at ${timeLabel(b.start)}`)
+    }
     scrollTo(0, 0)
   })
   return <details><summary>Move or change length</summary>
+    {more && <ScopePick n={later.length} value={scope} onPick={setScope} />}
     <div class="pair"><Field label="Day" type="date" value={f.date} onText={v => set({ ...f, date: v })} />
       <Field label="Minutes" type="number" inputMode="numeric" min="5" max="600" step="5" value={f.minutes} onText={v => set({ ...f, minutes: v })} /></div>
     <fieldset><legend>Open times</legend><div class="chips">{times.map(t => <label class="chip" key={t}><input type="radio" name="move" checked={f.time === t} onChange={() => set({ ...f, time: t })} /><span>{timeLabel(t)}</span></label>)}</div>
       {!times.length && <p class="hint">No open times that fit. Try another day, or type a time below.</p>}</fieldset>
     <Field label="Or type a time" type="time" value={f.time} onText={v => set({ ...f, time: v })} />
-    <Check label={`Let ${client.firstName} know the new time`} checked={f.tell} onCheck={v => set({ ...f, tell: v })} />
-    <Btn kind="main" run={save}>Save new time</Btn></details>
+    {all && (typeof plan === 'string' ? <p class="hint">{plan}</p> : <><p class="hint">Each moves by the same number of days.{stay > 0 && ' Those in red don\'t fit, so they stay where they are.'}</p>
+      <ul class="plan">{plan.map(v => <li key={v.id}><b>{dateLabel(getAppt(s, v.id).start)} to {dateLabel(v.date)} at {timeLabel(v.time)}</b>{v.problem && <p class="bad">{v.problem}</p>}</li>)}</ul></>)}
+    <Check label={`Let ${client.firstName} know the new ${all ? 'times' : 'time'}`} checked={f.tell} onCheck={v => set({ ...f, tell: v })} />
+    <Btn kind="main" run={save}>{all ? 'Save new times' : 'Save new time'}</Btn></details>
 }

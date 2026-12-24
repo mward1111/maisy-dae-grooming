@@ -72,3 +72,13 @@ Requested by the shop. This replaces "one shop, one device" and the limit on not
 - **Updates.** Old data is converted, with the original kept. Five daily copies stay on each device. The app says when a new version is ready.
 - **The app's address doesn't change,** because a new address would hide data already saved.
 - **Apple and Google Calendar.** One-way, through a private link the calendar app subscribes to. The link holds the key; the server stores only the link's hash and the locked calendar. Google checks for changes on its own schedule, up to a day apart.
+
+## Recurring appointments (December 24)
+
+Requested by the shop. Booking can repeat every 1 to 52 weeks, starting from the pet's own "weeks between visits", for a chosen number of visits up to a year ahead.
+
+- Every date is shown before booking. Any can be changed or skipped, and ones that don't fit must be. All are booked, or none.
+- Each visit is a normal appointment with its own price, status, reminders and calendar entry, linked by a shared `series` number.
+- Moving or cancelling asks "just this visit" or "this and all later ones". Later visits move by the same number of days to the same time; ones that don't fit stay put and are named.
+- The client gets one text listing the dates. If visits change before it is sent, the list shows the change and no other text is needed.
+- Prices don't change on visits already booked **(my call)**.

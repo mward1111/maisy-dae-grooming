@@ -105,6 +105,12 @@ await visit(b, '#/settings/devices'); await tap(b, 'Join my shop'); await see(b,
 await visit(a, '#/clients'); await a.evaluate(() => dispatchEvent(new Event('online'))); await see(a, 'Away'); await visit(b, '#/clients'); await see(b, 'Dana'); await see(b, 'Away')
 console.log('leaving and coming back: changes kept')
 
+// 4a5. A repeating booking reaches the other device whole
+await visit(b, '#/clients'); await b.getByText('Dana').click(); await b.locator('a.item[href^="#/pet/"]').click(); await tap(b, 'Book Bella', 'link'); await b.getByLabel('Full groom').check(); await b.getByLabel('Or type a time').fill('15:00'); await tap(b, 'Tomorrow'); await b.getByLabel('Or type a time').fill('15:00')
+await b.getByText('Repeat this visit').click(); await b.getByLabel('How many visits').fill('3'); await tap(b, 'Book 3 visits'); await see(b, 'Visit 1 of 3'); const first = await b.evaluate(() => location.hash)
+await b.waitForTimeout(2000); await a.evaluate(() => dispatchEvent(new Event('online'))); await a.waitForTimeout(1200); await visit(a, first); await see(a, 'Visit 1 of 3')
+console.log('repeating booking: all visits on both devices')
+
 // 4b. The calendar link
 await visit(a, '#/settings/calendar'); await shot(a, 'calendar-off'); await tap(a, 'Make my calendar link'); await see(a, 'Add to Apple Calendar'); await shot(a, 'calendar')
 const link = await a.getByRole('link', { name: 'Add to Apple Calendar' }).getAttribute('href')

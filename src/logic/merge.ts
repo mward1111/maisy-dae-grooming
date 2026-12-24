@@ -47,7 +47,7 @@ function merge(was: any, mine: any, theirs: any): any {
 export const keepOthers = <T extends object>(opened: Partial<T>, edited: Partial<T>, now: T): T => merge(opened, { ...opened, ...edited }, now)
 
 /** An appointment's time and status belong together, or confirming the old time would confirm a new one. */
-const TIME = ['start', 'minutes', 'status', 'moves', 'timeSetAt', 'tell'], MONEY = ['price', 'tax']
+const TIME = ['start', 'minutes', 'status', 'moves', 'timeSetAt', 'tell', 'list'], MONEY = ['price', 'tax']
 const RANK: Record<string, number> = { cancelled: -1, unconfirmed: 0, confirmed: 1, no_show: 2, checked_in: 3, ready: 4, done: 5 }
 function mergeAppt(was: any, mine: any, theirs: any) {
   const out = merge(was, mine, theirs), take = (from: any, fields: string[]) => { for (const f of fields) out[f] = from[f] }
