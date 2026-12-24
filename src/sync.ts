@@ -1,5 +1,6 @@
-import { fromPassword, open, randomB64, seal } from './crypto'
+import { fromPassword, open, randomB64, seal, sha256 } from './crypto'
 import { alertsFor } from './logic/alerts'
+import { calendarFeed } from './logic/feed'
 import { changes, mergeIn, type Incoming } from './logic/merge'
 import { emptyState, Problem, VERSION, type State } from './logic/state'
 import { dateOf, stamp } from './logic/time'
@@ -9,6 +10,8 @@ export interface Conn { server: string; token: string; key: string }
 export interface Device { id: string; name: string; joined: number; seen: number; push: number; me: boolean }
 export type Status = { state: 'off' | 'syncing' | 'ok' | 'offline' | 'signed-out' | 'update'; at?: number }
 export type Sync = Awaited<ReturnType<typeof createSync>>
+
+const urlKey = (key: string) => key.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 
 class Refused extends Error { constructor(public code: number, message: string) { super(message) } }
 const SEND = 1000, SEND_BYTES = 800_000
@@ -106,6 +109,15 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
     sentAlerts = text; alertsDone = { s, day }
   }
 
+  let sentFeed = '', feedDone: { s: State; day: string } | null = null
+  async function calendar() {
+    const c = conn!, s = store.state, day = dateOf(stamp(now())), feed = s.settings.calendar
+    if (!feed || (feedDone?.s === s && feedDone.day === day)) return
+    const text = feed.key + calendarFeed(s, now())
+    if (text !== sentFeed) await call('/calendar', 'PUT', { id: await sha256(urlKey(feed.key)), data: await seal(feed.key, 'calendar', text.slice(feed.key.length)) }, c)
+    sentFeed = text; feedDone = { s, day }
+  }
+
   async function runOnce(joining: boolean) {
     if (!conn) return
     report({ ...status, state: 'syncing' })
@@ -116,7 +128,7 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
         const first = joining || !!(await store.get('joining'))
         await round(first)
         if (first) await store.set('joining', undefined)
-        await photos(); await alerts()
+        await photos(); await alerts(); await calendar()
       }
       await (lock && !opts.now ? lock.request('sync', work) : work())
       report(conn ? { state: 'ok', at: Date.now() } : { state: 'off' })
@@ -133,7 +145,7 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
     running = (async () => { do { again = false; await runOnce(joining); joining = false } while (again) })().finally(() => { running = null })
     return running
   }
-  const connect = async (c: Conn) => { await store.clearSync(); await store.set('conn', c); conn = c; sentAlerts = ''; sent = photosDone = alertsDone = null }
+  const connect = async (c: Conn) => { await store.clearSync(); await store.set('conn', c); conn = c; sentAlerts = ''; sentFeed = ''; sent = photosDone = alertsDone = feedDone = null }
   const checkPassword = (p: string) => { if (p.length < 10) throw new Problem('Use at least 10 characters. A few random words work well.') }
   const lockKey = async (key: string, password: string) => {
     const salt = randomB64(16), { auth, unlock } = await fromPassword(password, salt, opts.rounds)
@@ -189,6 +201,20 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
       const c = conn
       try { const data = await open(c.key, id, await call(`/photo/${encodeURIComponent(id)}`, 'GET', undefined, c)); await store.savePhoto(id, data); await store.merge((_, s) => { if (!s.photos.includes(id)) s.photos.push(id) }); return data } catch { return undefined }
     },
+
+    /** Makes a new private link, which also shuts off any earlier one. */
+    startCalendar: (people: boolean) => ask(async () => {
+      const key = randomB64(32)
+      await store.update(s => { s.settings.calendar = { key, people } })
+      await run()
+      if (status.state !== 'ok') throw new Refused(0, 'offline')
+    }),
+    stopCalendar: () => ask(async () => {
+      await call('/calendar', 'DELETE')
+      await store.update(s => { s.settings.calendar = null })
+      await run()
+    }),
+    calendarLink: () => { const k = store.state.settings.calendar?.key; return conn && k ? `${conn.server}/calendar/${urlKey(k)}.ics` : null },
 
     pushKey: () => ask(async () => (await call('/push')) as { key: string; on: boolean }),
     setPush: (subscription: unknown) => ask(() => call('/push', 'PUT', { subscription })),

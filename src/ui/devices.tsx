@@ -114,6 +114,33 @@ export function Notifications() {
   </Page>
 }
 
+export function CalendarPage() {
+  const s = useData(), sync = useSync(), c = s.settings.calendar, link = sync.calendarLink(), [people, setPeople] = useState(c?.people ?? false)
+  const start = (done: string) => attempt(async () => { await sync.startCalendar(people); say(done) })
+  if (!sync.connected) return <Page title="Apple or Google Calendar" back="/settings"><p>Your appointments can appear in Apple Calendar or Google Calendar by themselves. The link comes from your shop's server, so connect this device first.</p><a class="btn main" href="#/settings/devices">Connect this device</a></Page>
+  if (!link || !c) return <Page title="Apple or Google Calendar" back="/settings">
+    <p>Show your appointments in Apple Calendar or Google Calendar. New, moved and cancelled visits update there by themselves. Changes made in the calendar don't come back here.</p>
+    <Check label="Include client names and phone numbers" checked={people} onCheck={setPeople} />
+    <p class="hint">Pet names and services are always included. Your calendar company can read whatever the calendar shows.</p>
+    <Btn kind="main" class="wide" run={() => start('Your calendar link is ready')}>Make my calendar link</Btn></Page>
+  const web = link.replace(/^https?:/, 'webcal:')
+  return <Page title="Apple or Google Calendar" back="/settings" sub={c.people ? 'Shows pets, services, clients and phones' : 'Shows pets and services'}>
+    <h2>Apple Calendar</h2>
+    <p>On your iPhone, iPad or Mac, tap this and choose Subscribe.</p>
+    <a class="btn main" href={web}>Add to Apple Calendar</a>
+    <h2>Google Calendar</h2>
+    <p>Do this once on a computer, signed in to Google. It then shows in the Google Calendar app on your phone too.</p>
+    <a class="btn main" href={`https://calendar.google.com/calendar/r?cid=${encodeURIComponent(web)}`} target="_blank" rel="noopener">Add to Google Calendar</a>
+    <p class="hint">Google decides how often to check for changes, and it can take up to a day. Apple is usually quicker. This app always has the latest times.</p>
+    <h2>The link</h2>
+    <p>Anyone with this link can see this calendar, so keep it private.</p>
+    <Btn run={() => attempt(async () => { try { await navigator.clipboard.writeText(link) } catch { throw new Problem("Copying isn't allowed here. Press and hold the Apple button to copy the link.") } say('Link copied') })}>Copy link</Btn>
+    <hr />
+    <Confirm label="Make a new link" question="The old link stops working everywhere, and you'll need to add the calendar again." yes="Make a new link" run={() => start('New link made')}><Check label="Include client names and phone numbers" checked={people} onCheck={setPeople} /></Confirm>
+    <div class="act"><Confirm label="Turn off" question="The link stops working. Calendar apps may show old visits until you remove the calendar there." yes="Turn off" run={() => attempt(async () => { await sync.stopCalendar(); say('Calendar link is off') })} /></div>
+  </Page>
+}
+
 function Alarm() {
   const s = useData(), [time, set] = useState('08:30')
   const add = () => attempt(async () => {

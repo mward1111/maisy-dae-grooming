@@ -7,6 +7,7 @@ import { Miniflare } from 'miniflare'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { open } from '../src/crypto'
 import { alertsFor } from '../src/logic/alerts'
+import { setStatus } from '../src/logic/booking'
 import { deleteClient, saveClient } from '../src/logic/state'
 import { openStore } from '../src/store'
 import { createSync } from '../src/sync'
@@ -165,6 +166,28 @@ test('an app that is behind stops syncing instead of damaging newer data', async
   expect(a.sync.status.state).toBe('update')
 })
 
+test('the calendar link shows appointments, follows changes, and can be shut off', async () => {
+  const { a, b } = await pair(), day = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10)
+  const visit = await a.store.update(s => bookAt(s, a.max.id, `${day} 12:00`, 60, { now: new Date() }))
+  await a.sync.startCalendar(false)
+  const link = a.sync.calendarLink()!
+  expect(link).toMatch(/^http:\/\/.+\/calendar\/[\w-]{43}\.ics$/)
+  const read = async (u: string) => { const r = await fetch(u); return { status: r.status, type: r.headers.get('content-type'), text: await r.text() } }
+  expect(await read(link)).toMatchObject({ status: 200, type: expect.stringContaining('text/calendar'), text: expect.stringContaining('Max: Full groom') })
+  await b.sync.run()
+  expect(b.sync.calendarLink()).toBe(link)
+  await b.store.update(s => setStatus(s, visit.id, 'cancelled', new Date())); await b.sync.run()
+  expect((await read(link)).text).not.toContain('Max')
+  for (const bad of ['/calendar/' + 'A'.repeat(43) + '.ics', '/calendar/', '/calendar/x.ics']) expect((await read(server + bad)).status).toBe(404)
+  await a.sync.run(); await a.sync.startCalendar(true) // a new link shuts off the old one
+  expect(a.sync.calendarLink()).not.toBe(link)
+  expect((await read(link)).status).toBe(404)
+  expect((await read(a.sync.calendarLink()!)).status).toBe(200)
+  const last = a.sync.calendarLink()!
+  await a.sync.stopCalendar(); await b.sync.run()
+  expect((await read(last)).status).toBe(404)
+  expect(b.sync.calendarLink()).toBeNull()
+})
 test('notifications arrive on time, encrypted, once, on every device that wants them', async () => {
   const { a, b } = await pair(), ecdh = createECDH('prime256v1'), auth = randomBytes(16)
   ecdh.generateKeys()

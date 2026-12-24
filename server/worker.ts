@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
-import { isPushService, newVapid, send, type Subscription, type Vapid } from './push'
+import { fromB64, isPushService, newVapid, send, type Subscription, type Vapid } from './push'
 
 /**
  * Keeps one shop's devices in step and sends its notifications.
@@ -56,6 +56,7 @@ export class Shop extends DurableObject<Env> {
     if (route === 'GET /shop') return json({ exists: !!this.meta('auth'), salt: this.meta('salt') ?? null })
     if (route === 'POST /setup') return this.setup(body)
     if (route === 'POST /join') return this.join(body)
+    if (what === 'calendar' && (req.method === 'GET' || req.method === 'HEAD')) return this.calendar(id ?? '')
 
     const token = req.headers.get('authorization')?.replace(/^Bearer /, '') ?? ''
     const device = token && this.sql.exec<{ id: string; seen: number; push: string | null }>('select id, seen, push from devices where token = ?', await hash(token)).toArray()[0]
@@ -73,6 +74,11 @@ export class Shop extends DurableObject<Env> {
         return p ? new Response(p.data) : fail(404, 'no photo')
       }
       case 'DELETE /photo': this.sql.exec('delete from photos where id = ?', id ?? ''); return json({})
+      case 'PUT /calendar':
+        if (!/^[0-9a-f]{64}$/.test(body.id) || !text(body.data, MAX_BODY)) return fail(400, 'bad request')
+        this.setMeta('calendar', JSON.stringify({ id: body.id, data: body.data }))
+        return json({})
+      case 'DELETE /calendar': this.sql.exec("delete from meta where k = 'calendar'"); return json({})
       case 'PUT /alerts': return this.setAlerts(body)
       case 'GET /push': return json({ key: (await this.vapid()).publicKey, on: !!device.push })
       case 'PUT /push': {
@@ -154,6 +160,15 @@ export class Shop extends DurableObject<Env> {
       records.push(r); size += r.data?.length ?? 0
     }
     return json({ accepted, records, next: last, more })
+  }
+
+  /** For calendar apps, which can't sign in. The link holds the key; this server keeps only its hash and the locked calendar. */
+  async calendar(name: string) {
+    const key = /^([\w-]{43})\.ics$/.exec(name)?.[1], saved = JSON.parse(this.meta('calendar') ?? 'null')
+    if (!key || !saved || await hash(key) !== saved.id) return new Response('No calendar here.', { status: 404 })
+    const b = fromB64(saved.data), aes = await crypto.subtle.importKey('raw', fromB64(key), 'AES-GCM', false, ['decrypt'])
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12), additionalData: new TextEncoder().encode('calendar') }, aes, b.slice(12))
+    return new Response(plain, { headers: { 'content-type': 'text/calendar; charset=utf-8', 'content-disposition': 'inline; filename="maisy-dae.ics"' } })
   }
 
   async vapid(): Promise<Vapid> {

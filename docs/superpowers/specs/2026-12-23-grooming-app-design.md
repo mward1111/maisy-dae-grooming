@@ -71,3 +71,4 @@ Requested by the shop. This replaces "one shop, one device" and the limit on not
 - **Month view.** Visits per day, with the month's finished visits, income and tax.
 - **Updates.** Old data is converted, with the original kept. Five daily copies stay on each device. The app says when a new version is ready.
 - **The app's address doesn't change,** because a new address would hide data already saved.
+- **Apple and Google Calendar.** One-way, through a private link the calendar app subscribes to. The link holds the key; the server stores only the link's hash and the locked calendar. Google checks for changes on its own schedule, up to a day apart.

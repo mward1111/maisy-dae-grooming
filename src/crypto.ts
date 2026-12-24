@@ -30,3 +30,5 @@ export async function fromPassword(password: string, salt: string, rounds = 600_
   const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: fromB64(salt), iterations: rounds }, key, 512))
   return { auth: toB64(bits.slice(0, 32)), unlock: toB64(bits.slice(32)) }
 }
+
+export const sha256 = async (text: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(text)))].map(b => b.toString(16).padStart(2, '0')).join('')

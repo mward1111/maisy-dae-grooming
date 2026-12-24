@@ -74,6 +74,14 @@ await b.context().setOffline(true); await visit(b, '#/client/new'); await b.getB
 await b.context().setOffline(false); await see(b, 'Up to date'); await visit(a, '#/clients'); await a.evaluate(() => dispatchEvent(new Event('online'))); await see(a, 'Lee')
 console.log('offline changes: sent once back online')
 
+// 4b. The calendar link
+await visit(a, '#/settings/calendar'); await shot(a, 'calendar-off'); await tap(a, 'Make my calendar link'); await see(a, 'Add to Apple Calendar'); await shot(a, 'calendar')
+const link = await a.getByRole('link', { name: 'Add to Apple Calendar' }).getAttribute('href')
+assert.match(link, /^webcal:\/\/localhost:4198\/calendar\/[\w-]{43}\.ics$/)
+assert.match(await (await fetch(link.replace('webcal', 'http'))).text(), /SUMMARY:Bella: Full groom/)
+assert.ok((await a.getByRole('link', { name: 'Add to Google Calendar' }).getAttribute('href')).endsWith(encodeURIComponent(link)))
+console.log('calendar link: shows the appointment')
+
 // 5. A notification, locked with the shop's key and read by the service worker
 await visit(a, '#/settings/notifications'); await see(a, 'Turn on notifications'); await shot(a, 'notifications')
 const cdp = await a.context().newCDPSession(a), data = await a.evaluate(async () => {

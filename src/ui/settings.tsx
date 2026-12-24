@@ -30,6 +30,7 @@ export function Settings() {
     <ul class="list">{([['shop', 'Shop and hours', s.settings.shopName], ['services', 'Services, prices and times', `${s.services.filter(x => x.active).length} services`],
       ['tax', 'Tax', s.settings.taxRate ? `${percent(s.settings.taxRate)}% added to taxable services` : 'No tax added'],
       ['wording', 'Text wording', 'What each text says'], ['devices', 'Devices', STATE_WORDS[sync.status.state]],
+      ['calendar', 'Apple or Google Calendar', s.settings.calendar ? 'On' : 'Off'],
       ['notifications', 'Notifications', [a.texts && 'Texts to send', a.before > 0 && 'Upcoming appointments'].filter(Boolean).join(', ') || 'Off'],
       ['backup', 'Backup', s.settings.lastBackup ? `Last saved ${dateLabel(s.settings.lastBackup)}` : 'Not backed up yet']] as const).map(([p, t, d]) =>
       <li><a class="item" href={`#/settings/${p}`}><span><b>{t}</b><span>{d}</span></span></a></li>)}</ul>

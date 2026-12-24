@@ -13,7 +13,7 @@ import { Backup, needsInstall, RestoreButton, SampleBar, ServiceForm, Services, 
 import { Texts } from './texts'
 import { Today } from './today'
 import { Month, Week } from './calendar'
-import { Devices, JoinForm, Notifications, refreshPush } from './devices'
+import { CalendarPage, Devices, JoinForm, Notifications, refreshPush } from './devices'
 
 /** The shop's dog, filled in by the build. */
 declare const MAISY: string, ICON: string
@@ -39,6 +39,7 @@ function screen(path: string[], q: URLSearchParams) {
       case 'wording': return <Wording />
       case 'tax': return <Tax />
       case 'devices': return <Devices />
+      case 'calendar': return <CalendarPage />
       case 'notifications': return <Notifications />
       case 'backup': return <Backup />
       default: return <Settings />
