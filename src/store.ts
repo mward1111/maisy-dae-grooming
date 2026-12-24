@@ -26,7 +26,7 @@ export async function openStore() {
     subscribe(f: () => void) { listeners.add(f); return () => { listeners.delete(f) } },
 
     /** Reads, changes and saves in one transaction. If `change` throws, nothing is saved. */
-    async update<T>(change: (s: State) => T, photo?: { id: string; data: string }): Promise<T> {
+    async update<T>(change: (s: State) => T, photo?: { id: string; data: string; drop?: string }): Promise<T> {
       const tx = db.transaction(['data', 'photos'], 'readwrite', { durability: 'strict' })
       const end = finished(tx)
       end.catch(() => {})
@@ -35,7 +35,10 @@ export async function openStore() {
       let result: T
       try { result = change(draft) } catch (e) { tx.abort(); throw e }
       data.put(draft, 'state')
-      if (photo) tx.objectStore('photos').put(photo.data, photo.id)
+      if (photo) {
+        tx.objectStore('photos').put(photo.data, photo.id)
+        if (photo.drop) tx.objectStore('photos').delete(photo.drop)
+      }
       await end
       show(draft)
       channel?.postMessage(1)

@@ -157,3 +157,13 @@ export function searchClients(s: State, q: string): Client[] {
 }
 
 export const markBackedUp = (s: State, now: Date) => { s.settings.lastBackup = stamp(now) }
+
+/** Removes a client with their pets, appointments and text history. */
+export function deleteClient(s: State, id: number) {
+  getClient(s, id)
+  const pets = new Set(s.pets.filter(p => p.clientId === id).map(p => p.id))
+  s.clients = s.clients.filter(c => c.id !== id)
+  s.pets = s.pets.filter(p => !pets.has(p.id))
+  s.appts = s.appts.filter(a => !pets.has(a.petId))
+  s.texts = s.texts.filter(t => t.clientId !== id)
+}

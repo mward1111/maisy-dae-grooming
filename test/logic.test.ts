@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { addDays, addMinutes, dateLabel, daysBetween, stamp, timeLabel, validDate } from '../src/logic/time'
-import { dollars, formatPhone, normalizePhone, parseDollars, saveClient, savePet, searchClients, starterServices } from '../src/logic/state'
+import { deleteClient, dollars, formatPhone, normalizePhone, parseDollars, saveClient, savePet, searchClients, starterServices } from '../src/logic/state'
 import { deactivatePet, move, openTimes, setStatus, suggest, warnings } from '../src/logic/booking'
 import { at, bookAt, NOW, past, seed } from './helpers'
 
@@ -45,6 +45,12 @@ describe('clients and pets', () => {
     saveClient(s, { ...dana, lastName: 'Ruiz' })
     expect(s.clients).toHaveLength(2)
     expect(s.clients[0].lastName).toBe('Ruiz')
+  })
+  test('deleting a client takes only their own records', () => {
+    const { s, dana, max } = seed()
+    bookAt(s, max.id, '2027-01-12 10:00')
+    deleteClient(s, dana.id)
+    expect([s.clients.length, s.pets.length, s.appts.length]).toEqual([1, 2, 1])
   })
   test('search by client, pet or phone', () => {
     const { s, dana } = seed()
