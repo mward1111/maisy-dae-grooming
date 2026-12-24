@@ -41,7 +41,7 @@ main { padding: 16px 16px 40px; }
 .btn { position: relative; display: inline-flex; align-items: center; justify-content: center; min-height: 46px; padding: 8px 16px; border: 1.5px solid var(--line); border-radius: var(--r); background: var(--white); color: var(--teal-deep); font: 600 1rem/1.2 Figtree, system-ui, sans-serif; text-decoration: none; text-align: center; cursor: pointer; }
 .btn.main { background: var(--tan); border-color: var(--tan); color: var(--ink); } .btn.danger { color: var(--red); border-color: var(--red); }
 .btn:disabled { opacity: .55; cursor: default; } .btn:active { transform: translateY(1px); } .wide { width: 100%; margin: 8px 0; min-height: 52px; }
-.top .btn { flex: none; } .act { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; } .act.asked p { flex-basis: 100%; margin: 0; font-weight: 600; }
+.top .btn, .top .tag { flex: none; } .act { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; } .act.asked p { flex-basis: 100%; margin: 0; font-weight: 600; }
 
 .days { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
 .banner, .sample-note { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 13px 16px; margin: 0 0 12px; border-radius: var(--r); background: var(--teal-pale); color: var(--ink); text-decoration: none; }
