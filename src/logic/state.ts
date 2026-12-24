@@ -20,11 +20,13 @@ export interface Pet {
   active: boolean; usual?: Usual; photo?: string
 }
 export interface Service {
-  id: number; name: string; coatExtra: number; active: boolean
+  id: number; name: string; coatExtra: number; active: boolean; taxable: boolean
   sizes: Record<Size, { minutes: number; price: number }>
 }
 export interface Appt {
   id: number; petId: number; serviceIds: number[]; start: string; minutes: number; price: number
+  /** In cents, on top of the price. Kept with the visit, so a new rate doesn't change old ones. */
+  tax: number
   notes: string; status: Status
   /** How often it has moved; part of each text's key, so a move asks for new texts. */
   moves: number
@@ -41,9 +43,14 @@ export interface TextLog {
 export interface Settings {
   shopName: string; openTime: string; closeTime: string; closedDays: number[]
   capacity: number; remindDays: number; wording: Record<Kind, string>; lastBackup: string | null
+  /** Thousandths of a percent: 8250 is 8.25%. */
+  taxRate: number
+  alerts: { texts: boolean; textsTime: string; before: number }
 }
+/** Raise this, and teach `upgrade` the old shape, whenever saved data changes shape. */
+export const VERSION = 2
 export interface State {
-  version: 1; ready: boolean; sample: boolean; nextId: number
+  version: typeof VERSION; ready: boolean; sample: boolean
   settings: Settings; clients: Client[]; pets: Pet[]; services: Service[]; appts: Appt[]; texts: TextLog[]
 }
 
@@ -65,23 +72,42 @@ const sizes = (minutes: number[], price: number[]) =>
 
 /** Placeholder numbers to edit, not market prices. */
 export const starterServices = (): Service[] => [
-  { id: 1, name: 'Full groom', coatExtra: 30, active: true, sizes: sizes([75, 90, 120, 150], [65, 75, 95, 120]) },
-  { id: 2, name: 'Bath and brush', coatExtra: 15, active: true, sizes: sizes([45, 60, 75, 90], [40, 50, 65, 80]) },
-  { id: 3, name: 'Puppy first groom', coatExtra: 0, active: true, sizes: sizes([45, 45, 60, 60], [45, 50, 55, 60]) },
-  { id: 4, name: 'Face, feet and tidy', coatExtra: 0, active: true, sizes: sizes([30, 30, 45, 45], [30, 35, 40, 45]) },
-  { id: 5, name: 'De-shedding', coatExtra: 0, active: true, sizes: sizes([15, 30, 30, 45], [15, 20, 25, 35]) },
-  { id: 6, name: 'Nail trim', coatExtra: 0, active: true, sizes: sizes([15, 15, 15, 15], [15, 15, 18, 20]) },
-  { id: 7, name: 'Teeth brushing', coatExtra: 0, active: true, sizes: sizes([15, 15, 15, 15], [10, 10, 12, 12]) },
+  { id: 1, name: 'Full groom', coatExtra: 30, active: true, taxable: true, sizes: sizes([75, 90, 120, 150], [65, 75, 95, 120]) },
+  { id: 2, name: 'Bath and brush', coatExtra: 15, active: true, taxable: true, sizes: sizes([45, 60, 75, 90], [40, 50, 65, 80]) },
+  { id: 3, name: 'Puppy first groom', coatExtra: 0, active: true, taxable: true, sizes: sizes([45, 45, 60, 60], [45, 50, 55, 60]) },
+  { id: 4, name: 'Face, feet and tidy', coatExtra: 0, active: true, taxable: true, sizes: sizes([30, 30, 45, 45], [30, 35, 40, 45]) },
+  { id: 5, name: 'De-shedding', coatExtra: 0, active: true, taxable: true, sizes: sizes([15, 30, 30, 45], [15, 20, 25, 35]) },
+  { id: 6, name: 'Nail trim', coatExtra: 0, active: true, taxable: true, sizes: sizes([15, 15, 15, 15], [15, 15, 18, 20]) },
+  { id: 7, name: 'Teeth brushing', coatExtra: 0, active: true, taxable: true, sizes: sizes([15, 15, 15, 15], [10, 10, 12, 12]) },
 ]
 
 export const emptyState = (): State => ({
-  version: 1, ready: false, sample: false, nextId: 1000,
+  version: VERSION, ready: false, sample: false,
   settings: {
     shopName: 'Maisy Dae Grooming', openTime: '08:00', closeTime: '18:00', closedDays: [0],
     capacity: 1, remindDays: 2, wording: { ...WORDING }, lastBackup: null,
+    taxRate: 0, alerts: { texts: true, textsTime: '08:30', before: 0 },
   },
   clients: [], pets: [], services: starterServices(), appts: [], texts: [],
 })
+
+/** Random, so two devices that are offline can't pick the same one. */
+export const newId = () => Math.floor(Math.random() * 9e15) + 1e6
+
+/** Turns data saved by any earlier version into today's shape, losing nothing. */
+export function upgrade(raw: any): State {
+  if (raw.version > VERSION) throw new Problem('This data was saved by a newer version of the app. Reload to update.')
+  const base = emptyState(), { nextId: _, ...rest } = raw
+  return {
+    ...base, ...rest, version: VERSION,
+    settings: {
+      ...base.settings, ...raw.settings, wording: { ...base.settings.wording, ...raw.settings.wording },
+      alerts: { ...base.settings.alerts, ...raw.settings.alerts },
+    },
+    services: raw.services.map((x: Service) => ({ ...x, taxable: x.taxable ?? true })),
+    appts: raw.appts.map((a: Appt) => ({ ...a, tax: a.tax ?? 0 })),
+  }
+}
 
 export const normalizePhone = (raw: string) => {
   const d = raw.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '')
@@ -114,7 +140,7 @@ export function saveClient(s: State, input: Omit<Client, 'id'> & { id?: number }
   if (taken) throw new Problem(`${fullName(taken)} already has this number.`)
   const values = { ...input, firstName: input.firstName.trim(), lastName: input.lastName.trim(), phone }
   if (input.id) return Object.assign(getClient(s, input.id), values)
-  const c: Client = { ...values, id: s.nextId++ }
+  const c: Client = { ...values, id: newId() }
   s.clients.push(c)
   return c
 }
@@ -126,7 +152,7 @@ export function savePet(s: State, input: Omit<Pet, 'id' | 'active' | 'usual' | '
   getClient(s, input.clientId)
   const values = { ...input, name: input.name.trim() }
   if (input.id) return Object.assign(getPet(s, input.id), values)
-  const p: Pet = { ...values, id: s.nextId++, active: true }
+  const p: Pet = { ...values, id: newId(), active: true }
   s.pets.push(p)
   return p
 }
@@ -141,7 +167,7 @@ export function saveService(s: State, input: Omit<Service, 'id'> & { id?: number
   }
   const values = { ...input, name: input.name.trim() }
   if (input.id) return Object.assign(find(s.services, input.id, 'service'), values)
-  const x: Service = { ...values, id: s.nextId++ }
+  const x: Service = { ...values, id: newId() }
   s.services.push(x)
   return x
 }

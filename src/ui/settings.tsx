@@ -68,14 +68,14 @@ export function ServiceForm({ id }: { id?: number }) {
   const s = useData(), store = useStore(), x = s.services.find(x => x.id === id)
   if (id && !x) throw new Problem('That service no longer exists.')
   const [f, set] = useState({
-    name: x?.name ?? '', coatExtra: String(x?.coatExtra ?? 0), active: x?.active ?? true,
+    name: x?.name ?? '', coatExtra: String(x?.coatExtra ?? 0), active: x?.active ?? true, taxable: x?.taxable ?? true,
     sizes: Object.fromEntries(SIZES.map(z => [z, { minutes: String(x?.sizes[z].minutes ?? 60), price: x ? dollars(x.sizes[z].price).slice(1) : '' }])) as Record<Size, { minutes: string; price: string }>,
   })
   const size = (z: Size, v: object) => set({ ...f, sizes: { ...f.sizes, [z]: { ...f.sizes[z], ...v } } })
   const whole = (v: string) => v.trim() ? Number(v) : NaN
   const save = () => attempt(async () => {
     const sizes = Object.fromEntries(SIZES.map(z => [z, { minutes: whole(f.sizes[z].minutes), price: parseDollars(f.sizes[z].price) ?? NaN }])) as any
-    await store.update(d => saveService(d, { id, name: f.name, coatExtra: whole(f.coatExtra), active: f.active, sizes }))
+    await store.update(d => saveService(d, { id, name: f.name, coatExtra: whole(f.coatExtra), active: f.active, taxable: f.taxable, sizes }))
     say('Saved'); go('/settings/services')
   })
   return <Page title={x ? x.name : 'New service'} back="/settings/services">

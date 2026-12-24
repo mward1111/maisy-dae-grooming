@@ -1,5 +1,5 @@
-import { getAppt, getPet, Problem, type Appt, type Pet, type State, type Status } from './state'
-import { addMinutes, dateOf, shortDate, stamp, timeOf, validDate, validTime, weekday } from './time'
+import { getAppt, getPet, newId, Problem, type Appt, type Pet, type Size, type State, type Status } from './state'
+import { addDays, addMinutes, dateOf, shortDate, stamp, timeOf, validDate, validTime, weekday } from './time'
 
 const NEXT: Record<Status, Status[]> = {
   unconfirmed: ['confirmed', 'checked_in', 'no_show', 'cancelled'],
@@ -42,6 +42,9 @@ function clash(s: State, petId: number, start: string, minutes: number, ignoreId
   return busy ? 'That time is full. Pick another time.' : null
 }
 
+/** True if this visit no longer fits, which happens when two devices book while offline. */
+export const doubleBooked = (s: State, a: Appt) => canMove(a) && clash(s, a.petId, a.start, a.minutes, a.id) !== null
+
 function checkTime(s: State, i: { petId: number; date: string; time: string; minutes: number }, now: Date, ignoreId?: number) {
   if (!validDate(i.date)) throw new Problem('Pick a day.')
   if (!validTime(i.time)) throw new Problem('Pick a time.')
@@ -55,17 +58,18 @@ function checkTime(s: State, i: { petId: number; date: string; time: string; min
 
 export interface BookInput {
   petId: number; serviceIds: number[]; date: string; time: string
-  minutes: number; price: number; notes: string; tell: boolean; saveUsual?: boolean
+  minutes: number; price: number; tax?: number; notes: string; tell: boolean; saveUsual?: boolean
 }
 export function book(s: State, i: BookInput, now: Date): Appt {
   const pet = getPet(s, i.petId)
   if (!pet.active) throw new Problem(`${pet.name} is marked inactive.`)
   if (!i.serviceIds.length) throw new Problem('Pick at least one service.')
   if (!Number.isInteger(i.price) || i.price < 0) throw new Problem('Enter the price in dollars, like 65 or 65.50.')
+  if (i.tax !== undefined && (!Number.isInteger(i.tax) || i.tax < 0)) throw new Problem('Enter the tax in dollars, like 5 or 5.36.')
   const start = checkTime(s, i, now)
   const a: Appt = {
-    id: s.nextId++, petId: i.petId, serviceIds: [...i.serviceIds], start, minutes: i.minutes, price: i.price,
-    notes: i.notes.trim(), status: 'unconfirmed', moves: 0, timeSetAt: stamp(now), tell: i.tell,
+    id: newId(), petId: i.petId, serviceIds: [...i.serviceIds], start, minutes: i.minutes, price: i.price,
+    tax: i.tax ?? taxFor(s, i.price, i.serviceIds, pet.size), notes: i.notes.trim(), status: 'unconfirmed', moves: 0, timeSetAt: stamp(now), tell: i.tell,
   }
   s.appts.push(a)
   if (i.saveUsual) pet.usual = { serviceIds: [...i.serviceIds], minutes: i.minutes, price: i.price }
@@ -115,4 +119,36 @@ export function deactivatePet(s: State, petId: number, now: Date) {
   pet.active = false
   for (const a of s.appts)
     if (a.petId === petId && canMove(a) && a.start > stamp(now)) Object.assign(a, { status: 'cancelled', tell: false })
+}
+
+export const parsePercent = (raw: string) => {
+  const t = raw.replace(/[%\s]/g, '')
+  return /^\d{1,2}(\.\d{1,3})?$/.test(t) ? Math.round(Number(t) * 1000) : null
+}
+export const percent = (rate: number) => String(rate / 1000)
+
+/** Tax in cents. When only some services are taxable, the price is split by their preset prices. */
+export function taxFor(s: State, price: number, serviceIds: number[], size: Size): number {
+  const list = s.services.filter(x => serviceIds.includes(x.id))
+  const sum = (l: typeof list) => l.reduce((n, x) => n + x.sizes[size].price, 0)
+  const taxed = list.filter(x => x.taxable), all = sum(list)
+  const share = all ? sum(taxed) / all : taxed.length ? 1 : 0
+  return Math.round((price * share * s.settings.taxRate) / 100_000)
+}
+/** Puts today's rate on visits that haven't happened yet. */
+export function applyTax(s: State, now: Date) {
+  for (const a of s.appts)
+    if (canMove(a) && a.start > stamp(now)) a.tax = taxFor(s, a.price, a.serviceIds, getPet(s, a.petId).size)
+}
+
+/** Whole weeks, Sunday first, that cover a month given as 'YYYY-MM'. */
+export function monthDays(month: string): string[] {
+  const first = month + '-01', out: string[] = []
+  for (let d = addDays(first, -weekday(first)); d.slice(0, 7) <= month || out.length % 7; d = addDays(d, 1)) out.push(d)
+  return out
+}
+export function monthTotals(s: State, month: string) {
+  const list = s.appts.filter(a => a.start.startsWith(month) && a.status !== 'cancelled' && a.status !== 'no_show')
+  const done = list.filter(a => a.status === 'done')
+  return { booked: list.length, done: done.length, price: done.reduce((n, a) => n + a.price, 0), tax: done.reduce((n, a) => n + a.tax, 0) }
 }

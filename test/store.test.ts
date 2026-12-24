@@ -52,7 +52,7 @@ test('wrong or damaged files are refused', () => {
   const bad = [
     'hello', '{}', 'null', '[]',
     JSON.stringify({ ...good, state: { ...good.state, clients: undefined } }),
-    JSON.stringify({ ...good, state: { ...good.state, version: 2 } }),
+    JSON.stringify({ ...good, state: { ...good.state, version: 99 } }),
     JSON.stringify({ ...good, state: { ...good.state, pets: [{ id: 1, clientId: 999, name: 'Ghost' }] } }),
     JSON.stringify({ ...good, state: { ...good.state, appts: [{ id: 5, petId: 999 }] } }),
     JSON.stringify({ ...good, photos: { p: 'javascript:alert(1)' } }),

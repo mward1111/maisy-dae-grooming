@@ -1,0 +1,172 @@
+import 'fake-indexeddb/auto'
+import { IDBFactory } from 'fake-indexeddb'
+import { createECDH, randomBytes } from 'node:crypto'
+import { build } from 'esbuild'
+import * as ece from 'http_ece'
+import { Miniflare } from 'miniflare'
+import { afterEach, beforeEach, expect, test } from 'vitest'
+import { open } from '../src/crypto'
+import { alertsFor } from '../src/logic/alerts'
+import { deleteClient, saveClient } from '../src/logic/state'
+import { openStore } from '../src/store'
+import { createSync } from '../src/sync'
+import { bookAt, seed } from './helpers'
+
+const ORIGIN = 'https://mward1111.github.io', PIC = 'data:image/jpeg;base64,/9j/4AAQ', PASSWORD = 'three random words'
+const code = (await build({ entryPoints: ['server/worker.ts'], bundle: true, write: false, format: 'esm', external: ['cloudflare:workers'] })).outputFiles[0].text
+let mf: Miniflare, server: string, pushed: { url: string; headers: Headers; body: Buffer }[], pushStatus = 201
+beforeEach(async () => {
+  pushed = []; pushStatus = 201
+  mf = new Miniflare({
+    modules: true, script: code, compatibilityDate: '2026-08-01', bindings: { ORIGINS: ORIGIN, SETUP_CODE: 'DAISY123' },
+    durableObjects: { SHOP: { className: 'Shop', useSQLite: true } },
+    outboundService: async (r: any) => { pushed.push({ url: r.url, headers: r.headers, body: Buffer.from(await r.arrayBuffer()) }); return new Response(null, { status: pushStatus }) },
+  } as any)
+  server = String(await mf.ready).replace(/\/$/, '')
+})
+afterEach(() => mf.dispose())
+
+async function device(filled = false) {
+  globalThis.indexedDB = new IDBFactory()
+  const store = await openStore(), x = seed()
+  if (filled) { x.bella.photo = 'p1'; x.s.ready = true; await store.replace({ state: x.s, photos: { p1: PIC } }) }
+  return { store, sync: await createSync(store, server, { rounds: 1000, now: () => new Date() }), ...x }
+}
+const names = (d: { store: { state: { clients: { firstName: string }[] } } }) => d.store.state.clients.map(c => c.firstName).sort()
+const eve = { firstName: 'Eve', lastName: '', phone: '5552340000', notes: '', prefersCall: false, noPromos: false }
+const post = (path: string, body: unknown, token = '') => fetch(server + path, { method: 'POST', body: JSON.stringify(body), headers: { authorization: `Bearer ${token}` } })
+
+async function pair() {
+  const a = await device(true), b = await device()
+  await a.sync.setup('daisy123', PASSWORD, 'Phone')
+  await b.sync.join(PASSWORD, 'iPad')
+  return { a, b }
+}
+
+test('a second device gets the whole book, and changes go both ways', async () => {
+  const { a, b } = await pair()
+  expect(names(b)).toEqual(['Dana', 'Sam'])
+  expect(b.store.state.settings.shopName).toBe('Paws')
+  expect(b.store.state.services.map(x => x.name)).toEqual(['Full groom', 'Nail trim'])
+  expect(await b.sync.photo('p1')).toBe(PIC)
+  await b.store.update(s => saveClient(s, eve)); await b.sync.run(); await a.sync.run()
+  expect(names(a)).toEqual(['Dana', 'Eve', 'Sam'])
+  await a.store.update(s => deleteClient(s, a.dana.id)); await a.sync.run(); await b.sync.run()
+  expect(names(b)).toEqual(['Eve', 'Sam'])
+  expect(a.sync.status.state).toBe('ok')
+})
+test('both change things at once', async () => {
+  const { a, b } = await pair()
+  await a.store.update(s => { s.pets.find(p => p.id === a.max.id)!.alert = 'Bites' }); await b.store.update(s => { s.pets.find(p => p.id === a.max.id)!.notes = 'Shy' })
+  await Promise.all([a.sync.run(), b.sync.run()]); await a.sync.run(); await b.sync.run()
+  for (const d of [a, b]) expect(d.store.state.pets.find(p => p.id === a.max.id)).toMatchObject({ alert: 'Bites', notes: 'Shy' })
+})
+test('changes made offline wait, then go', async () => {
+  const { a, b } = await pair(), real = globalThis.fetch
+  globalThis.fetch = () => Promise.reject(new TypeError('offline'))
+  await a.store.update(s => saveClient(s, eve)); await a.sync.run()
+  expect(a.sync.status.state).toBe('offline')
+  globalThis.fetch = real
+  await a.sync.run(); await b.sync.run()
+  expect(names(b)).toContain('Eve')
+})
+test('a lost reply does not duplicate or undo anything', async () => {
+  const { a, b } = await pair(), real = globalThis.fetch
+  globalThis.fetch = async (...x) => { await real(...x); throw new TypeError('lost') }
+  await a.store.update(s => saveClient(s, eve)); await a.sync.run()
+  globalThis.fetch = real
+  await a.store.update(s => { s.clients.find(c => c.firstName === 'Eve')!.notes = 'Later' })
+  await a.sync.run(); await b.sync.run()
+  expect(b.store.state.clients.filter(c => c.firstName === 'Eve')).toEqual([expect.objectContaining({ notes: 'Later' })])
+})
+test('a big book arrives complete', async () => {
+  const { a, b } = await pair()
+  await a.store.update(s => { for (let i = 0; i < 1500; i++) saveClient(s, { ...eve, firstName: `C${i}`, phone: String(6000000000 + i) }) })
+  await a.sync.run(); await b.sync.run()
+  expect(b.store.state.clients).toHaveLength(1502)
+}, 30_000)
+test('the server never sees a name, number or the password', async () => {
+  const bodies: string[] = [], real = globalThis.fetch
+  globalThis.fetch = (u, i) => { bodies.push(String(u) + String(i?.body ?? '')); return real(u, i) }
+  await pair()
+  globalThis.fetch = real
+  for (const secret of ['Dana', '5552345678', 'Bella', PASSWORD, PIC]) expect(bodies.some(b => b.includes(secret)), secret).toBe(false)
+})
+test('strangers are kept out', async () => {
+  const x = await device(true)
+  await expect(x.sync.setup('WRONG', PASSWORD, 'x')).rejects.toThrow("code isn't right")
+  await expect(x.sync.setup('DAISY123', 'short', 'x')).rejects.toThrow('10 characters')
+  await x.sync.setup('DAISY123', PASSWORD, 'Phone')
+  const y = await device()
+  await expect(y.sync.setup('DAISY123', PASSWORD, 'y')).rejects.toThrow('already set up')
+  await expect(y.sync.join('not the password', 'y')).rejects.toThrow("password isn't right")
+  expect(y.store.state.services.length).toBe(7) // a failed join changes nothing
+  for (const [m, p] of [['POST', '/sync'], ['GET', '/devices'], ['GET', '/photo/p1'], ['PUT', '/alerts'], ['POST', '/password']]) expect((await fetch(server + p, { method: m, ...(m !== 'GET' && { body: '{}' }) })).status, p).toBe(401)
+  for (let i = 0; i < 10; i++) await post('/join', { auth: 'guess' })
+  await expect(y.sync.join(PASSWORD, 'y')).rejects.toThrow('Wait 15 minutes')
+  const other = await fetch(server + '/shop', { headers: { origin: 'https://evil.example' } })
+  expect(other.headers.get('access-control-allow-origin')).toBeNull()
+})
+test('joining keeps a copy of what was on the device', async () => {
+  const a = await device(true); await a.sync.setup('DAISY123', PASSWORD, 'Phone')
+  const b = await device(); await b.store.update(s => saveClient(s, eve))
+  await b.sync.join(PASSWORD, 'iPad')
+  expect(names(b)).toEqual(['Dana', 'Sam'])
+  expect((await b.store.get('copy:' + (await b.store.copies())[0])).clients[0].firstName).toBe('Eve')
+})
+test('removing a device and changing the password', async () => {
+  const { a, b } = await pair()
+  const list = await a.sync.devices()
+  expect(list.map(d => [d.name, d.me])).toEqual([['Phone', true], ['iPad', false]])
+  await a.sync.removeDevice(list[1].id); await b.sync.run()
+  expect(b.sync.status.state).toBe('signed-out')
+  expect(names(b)).toEqual(['Dana', 'Sam']) // its own copy is untouched
+  await a.sync.changePassword('another long password')
+  await expect(b.sync.join(PASSWORD, 'iPad')).rejects.toThrow("isn't right")
+  await b.sync.join('another long password', 'iPad')
+  expect(names(b)).toEqual(['Dana', 'Sam'])
+})
+test('an app that is behind stops syncing instead of damaging newer data', async () => {
+  const { a } = await pair(), { token } = await a.store.get('conn')
+  expect((await post('/sync', { version: 3, since: 0, changes: [] }, token)).status).toBe(200)
+  await a.sync.run()
+  expect(a.sync.status.state).toBe('update')
+})
+
+test('notifications arrive on time, encrypted, once, on every device that wants them', async () => {
+  const { a, b } = await pair(), ecdh = createECDH('prime256v1'), auth = randomBytes(16)
+  ecdh.generateKeys()
+  const sub = { endpoint: 'https://web.push.apple.com/abc', keys: { p256dh: ecdh.getPublicKey('base64url'), auth: auth.toString('base64url') } }
+  await expect(a.sync.setPush({ ...sub, endpoint: 'https://evil.example/x' })).rejects.toThrow()
+  await expect(a.sync.setPush({ ...sub, endpoint: 'https://push.apple.com.evil.example/x' })).rejects.toThrow()
+  await a.sync.setPush(sub)
+  expect((await a.sync.pushKey()).on).toBe(true)
+  expect((await b.sync.pushKey()).on).toBe(false)
+  const read = async (i: number) => JSON.parse(await open((await a.store.get('conn')).key, 'alert', ece.decrypt(pushed[i].body, { version: 'aes128gcm', privateKey: ecdh, authSecret: auth.toString('base64url') }).toString()))
+
+  await a.sync.testPush()
+  expect(await read(0)).toMatchObject({ title: 'Notifications are on' })
+  const h = pushed[0].headers, [, jwt, k] = /^vapid t=(.+), k=(.+)$/.exec(h.get('authorization')!)!
+  const claims = JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString())
+  expect(claims).toMatchObject({ aud: 'https://web.push.apple.com', sub: ORIGIN })
+  const pub = await crypto.subtle.importKey('raw', Buffer.from(k, 'base64url'), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify'])
+  expect(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pub, Buffer.from(jwt.split('.')[2], 'base64url'), Buffer.from(jwt.split('.').slice(0, 2).join('.')))).toBe(true)
+
+  const { token, key } = await a.store.get('conn'), { seal } = await import('../src/crypto')
+  const put = async (at: number) => fetch(server + '/alerts', { method: 'PUT', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ alerts: [{ at, data: await seal(key, 'alert', '{"title":"2 texts to send"}') }] }) })
+  expect((await put(Date.now() + 700)).status).toBe(200)
+  await new Promise(r => setTimeout(r, 2500))
+  expect(pushed).toHaveLength(2)
+  expect(await read(1)).toEqual({ title: '2 texts to send' })
+
+  pushStatus = 410 // the person deleted the app
+  await expect(a.sync.testPush()).rejects.toThrow()
+  expect((await a.sync.pushKey()).on).toBe(false)
+}, 15_000)
+test('real appointments make real alerts', async () => {
+  const { a } = await pair(), soon = new Date(Date.now() + 5 * 86_400_000)
+  await a.store.update(s => { bookAt(s, a.max.id, `${soon.getFullYear()}-${String(soon.getMonth() + 1).padStart(2, '0')}-${String(soon.getDate()).padStart(2, '0')} 14:00`, 60, { now: new Date() }) })
+  expect(alertsFor(a.store.state, new Date()).length).toBeGreaterThan(2)
+  await a.sync.run()
+  expect(a.sync.status.state).toBe('ok')
+})

@@ -3,7 +3,7 @@ import { useContext, useEffect, useId, useRef, useState } from 'preact/hooks'
 import type { Store } from '../store'
 import { Problem, type Appt, type Pet, type State, type Status } from '../logic/state'
 import type { Warning } from '../logic/booking'
-import { forgetText, logText, textLink, type TextItem } from '../logic/texts'
+import { forgetText, KIND_LABEL, logText, textLink, type TextItem } from '../logic/texts'
 
 export const StoreContext = createContext<Store>(null!)
 export const useStore = () => useContext(StoreContext)
@@ -137,9 +137,7 @@ export function Avatar({ pet, big }: { pet: Pet; big?: boolean }) {
   </svg>
 }
 
-export const KIND_LABEL = {
-  booked: 'Booking', moved: 'New time', reminder: 'Reminder', nudge: 'No reply yet', cancelled: 'Cancelled', ready: 'Ready for pickup', rebook: 'Due back',
-}
+export { KIND_LABEL }
 /** Opens the messages app, then asks whether the text really went, because a web page can't tell. */
 export function TextAction({ item }: { item: TextItem }) {
   const store = useStore(), who = item.client.firstName

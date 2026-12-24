@@ -5,6 +5,10 @@ import { addDays, dateLabel, dateOf, daysBetween, stamp, timeLabel } from './tim
 export const PLACEHOLDERS = ['client', 'pet', 'shop', 'date', 'time', 'confirm'] as const
 const CONFIRM = 'Reply YES to confirm. '
 
+export const KIND_LABEL: Record<Kind, string> = {
+  booked: 'Booking', moved: 'New time', reminder: 'Reminder', nudge: 'No reply yet', cancelled: 'Cancelled', ready: 'Ready for pickup', rebook: 'Due back',
+}
+
 export interface TextItem {
   key: string; kind: Kind; client: Client; pet: Pet; appt?: Appt; body: string
   by: 'text' | 'call'

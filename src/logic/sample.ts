@@ -1,9 +1,9 @@
-import { emptyState, type Appt, type State, type Status } from './state'
+import { emptyState, newId, type Appt, type State, type Status } from './state'
 import { addDays, dateOf, stamp } from './time'
 
 /** A made-up shop, with 555-01xx numbers that belong to nobody. */
 export function sampleState(now: Date): State {
-  const s = emptyState(), today = dateOf(stamp(now)), id = () => s.nextId++
+  const s = emptyState(), today = dateOf(stamp(now)), id = newId
   s.ready = s.sample = true
   const client = (firstName: string, lastName: string, n: number, more = {}) => {
     const c = { id: id(), firstName, lastName, phone: `+1555555${String(100 + n).padStart(4, '0')}`, notes: '', prefersCall: false, noPromos: false, ...more }
@@ -14,7 +14,7 @@ export function sampleState(now: Date): State {
     s.pets.push(p); return p.id
   }
   const visit = (petId: number, day: number, time: string, serviceIds: number[], minutes: number, price: number, status: Status, setDaysAgo = 14) => {
-    const a: Appt = { id: id(), petId, serviceIds, start: `${addDays(today, day)}T${time}`, minutes, price: price * 100, notes: '', status, moves: 0, timeSetAt: `${addDays(today, Math.min(day, 0) - setDaysAgo)}T10:00`, tell: true }
+    const a: Appt = { id: id(), petId, serviceIds, start: `${addDays(today, day)}T${time}`, minutes, price: price * 100, tax: 0, notes: '', status, moves: 0, timeSetAt: `${addDays(today, Math.min(day, 0) - setDaysAgo)}T10:00`, tell: true }
     s.appts.push(a); return a
   }
   const dana = client('Dana', 'Reyes', 1), sam = client('Sam', 'Kim', 2), lee = client('Lee', 'Parker', 3), jo = client('Jo', 'Abbott', 4, { prefersCall: true })
