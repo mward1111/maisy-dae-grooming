@@ -33,60 +33,110 @@ export function suggest(s: State, petId: number, serviceIds: number[]) {
   return last ? { minutes: last.minutes, price, from: 'last visit' as const } : { minutes, price, from: 'preset' as const }
 }
 
-/** Why this time can't be used, or null. */
-export function problemAt(s: State, petId: number, start: string, minutes: number, ignore?: ReadonlySet<number>): string | null {
-  const end = addMinutes(start, minutes)
-  // Comparing text is quick and rules out nearly everything; no visit is longer than a day.
-  const from = addMinutes(start, -1440)
-  const others = s.appts.filter(a => a.start < end && a.start > from && !ignore?.has(a.id) && a.status !== 'cancelled' && a.status !== 'no_show' && endOf(a) > start)
-  if (others.some(a => a.petId === petId)) return `${getPet(s, petId).name} already has an appointment then.`
+const isOn = (a: Appt) => a.status !== 'cancelled' && a.status !== 'no_show'
+/** The pets coming with this one, itself included. */
+export const together = (s: State, a: Appt): Appt[] =>
+  a.family && isOn(a) ? s.appts.filter(x => x.family === a.family && x.start === a.start && isOn(x)) : [a]
+const total = (list: Appt[]) => list.reduce((n, x) => n + x.minutes, 0)
+/** Pets that come together are done one after another, so the visit lasts as long as all of them. */
+export const blockEnd = (s: State, a: Appt) => addMinutes(a.start, total(together(s, a)))
+
+/** Why this time can't be used, or null. For pets coming together, `minutes` is for all of them. */
+export function problemAt(s: State, petId: number | number[], start: string, minutes: number, ignore?: ReadonlySet<number>): string | null {
+  const end = addMinutes(start, minutes), pets = [petId].flat()
+  // Comparing text is quick and rules out nearly everything; no visit lasts two days.
+  const from = addMinutes(start, -2880), blocks = new Map<string, { start: string; minutes: number; pets: number[] }>()
+  for (const a of s.appts) if (a.start < end && a.start > from && !ignore?.has(a.id) && isOn(a)) {
+    const key = a.family ? `${a.family}@${a.start}` : String(a.id), b = blocks.get(key)
+    if (b) { b.minutes += a.minutes; b.pets.push(a.petId) } else blocks.set(key, { start: a.start, minutes: a.minutes, pets: [a.petId] })
+  }
+  const others = [...blocks.values()].map(b => ({ ...b, end: addMinutes(b.start, b.minutes) })).filter(b => b.end > start)
+  const busyPet = pets.find(p => others.some(b => b.pets.includes(p)))
+  if (busyPet !== undefined) return `${getPet(s, busyPet).name} already has an appointment then.`
   // The busiest moment is always when some appointment starts.
-  const moments = [start, ...others.map(a => a.start).filter(t => t > start)]
-  const busy = moments.some(t => others.filter(a => a.start <= t && endOf(a) > t).length >= s.settings.capacity)
+  const moments = [start, ...others.map(b => b.start).filter(t => t > start)]
+  const busy = moments.some(t => others.filter(b => b.start <= t && b.end > t).length >= s.settings.capacity)
   return busy ? 'That time is full. Pick another time.' : null
 }
 
 /** True if this visit no longer fits, which happens when two devices book while offline. */
-export const doubleBooked = (s: State, a: Appt) => canMove(a) && problemAt(s, a.petId, a.start, a.minutes, new Set([a.id])) !== null
+export const doubleBooked = (s: State, a: Appt) => {
+  if (!canMove(a)) return false
+  const all = together(s, a)
+  return problemAt(s, all.map(x => x.petId), a.start, total(all), new Set(all.map(x => x.id))) !== null
+}
 
-function checkTime(s: State, i: { petId: number; date: string; time: string; minutes: number }, now: Date, ignoreId?: number) {
+const goodLength = (n: number) => Number.isInteger(n) && n >= 5 && n <= 600
+const BAD_LENGTH = 'Length must be 5 to 600 minutes.'
+function checkTime(s: State, i: { pets: number[]; date: string; time: string; minutes: number }, now: Date, ignore?: ReadonlySet<number>) {
   if (!validDate(i.date)) throw new Problem('Pick a day.')
   if (!validTime(i.time)) throw new Problem('Pick a time.')
-  if (!Number.isInteger(i.minutes) || i.minutes < 5 || i.minutes > 600) throw new Problem('Length must be 5 to 600 minutes.')
   if (i.date < dateOf(stamp(now))) throw new Problem('That day has already passed.')
+  if (i.minutes > 1440) throw new Problem('Together these take more than a day. Book them separately.')
   const start = `${i.date}T${i.time}`
-  const why = problemAt(s, i.petId, start, i.minutes, ignoreId === undefined ? undefined : new Set([ignoreId]))
+  const why = problemAt(s, i.pets, start, i.minutes, ignore)
   if (why) throw new Problem(why)
   return start
 }
 
-export interface BookInput {
-  petId: number; serviceIds: number[]; date: string; time: string
-  minutes: number; price: number; tax?: number; notes: string; tell: boolean; saveUsual?: boolean
-}
-export function book(s: State, i: BookInput, now: Date): Appt {
-  const pet = getPet(s, i.petId)
-  if (!pet.active) throw new Problem(`${pet.name} is marked inactive.`)
-  if (!i.serviceIds.length) throw new Problem('Pick at least one service.')
-  if (!Number.isInteger(i.price) || i.price < 0) throw new Problem('Enter the price in dollars, like 65 or 65.50.')
-  if (i.tax !== undefined && (!Number.isInteger(i.tax) || i.tax < 0)) throw new Problem('Enter the tax in dollars, like 5 or 5.36.')
-  const start = checkTime(s, i, now)
-  const a: Appt = {
-    id: newId(), petId: i.petId, serviceIds: [...i.serviceIds], start, minutes: i.minutes, price: i.price,
-    tax: i.tax ?? taxFor(s, i.price, i.serviceIds, pet.size), notes: i.notes.trim(), status: 'unconfirmed', moves: 0, timeSetAt: stamp(now), tell: i.tell,
-  }
-  s.appts.push(a)
-  if (!i.tell) noteInPerson(s, a, start, now)
-  if (i.saveUsual) pet.usual = { serviceIds: [...i.serviceIds], minutes: i.minutes, price: i.price }
-  return a
-}
+/** One pet's part of a visit. */
+export interface Part { petId: number; serviceIds: number[]; minutes: number; price: number; tax?: number; saveUsual?: boolean }
+export interface When { date: string; time: string; notes: string; tell: boolean }
+export type BookInput = Part & When
 
-export function move(s: State, id: number, i: { date: string; time: string; minutes: number; tell: boolean }, now: Date): Appt {
+/** Books one client's pets to come at one time: all of them, or none. */
+export function bookTogether(s: State, parts: Part[], i: When, now: Date): Appt[] {
+  if (!parts.length) throw new Problem('Pick a pet first.')
+  if (new Set(parts.map(p => p.petId)).size < parts.length) throw new Problem('The same pet is in this visit twice.')
+  if (new Set(parts.map(p => getPet(s, p.petId).clientId)).size > 1) throw new Problem('Pets in one visit must belong to the same client.')
+  for (const p of parts) {
+    const pet = getPet(s, p.petId), who = parts.length > 1 ? `${pet.name}: ` : ''
+    if (!pet.active) throw new Problem(`${pet.name} is marked inactive.`)
+    if (!p.serviceIds.length) throw new Problem(`${who}Pick at least one service.`)
+    if (!Number.isInteger(p.price) || p.price < 0) throw new Problem(`${who}Enter the price in dollars, like 65 or 65.50.`)
+    if (p.tax !== undefined && (!Number.isInteger(p.tax) || p.tax < 0)) throw new Problem(`${who}Enter the tax in dollars, like 5 or 5.36.`)
+    if (!goodLength(p.minutes)) throw new Problem(who + BAD_LENGTH)
+  }
+  const start = checkTime(s, { ...i, pets: parts.map(p => p.petId), minutes: parts.reduce((n, p) => n + p.minutes, 0) }, now)
+  const family = parts.length > 1 ? newId() : undefined
+  return parts.map(p => {
+    const pet = getPet(s, p.petId)
+    const a: Appt = {
+      id: newId(), petId: p.petId, serviceIds: [...p.serviceIds], start, minutes: p.minutes, price: p.price,
+      tax: p.tax ?? taxFor(s, p.price, p.serviceIds, pet.size), notes: i.notes.trim(), status: 'unconfirmed', moves: 0, timeSetAt: stamp(now), tell: i.tell,
+      ...(family && { family }),
+    }
+    s.appts.push(a)
+    if (!i.tell) noteInPerson(s, a, start, now)
+    if (p.saveUsual) pet.usual = { serviceIds: [...p.serviceIds], minutes: p.minutes, price: p.price }
+    return a
+  })
+}
+export const book = (s: State, i: BookInput, now: Date): Appt => bookTogether(s, [i], i, now)[0]
+
+export interface To { date: string; time: string; minutes: number }
+/** Moves these visits, which start together, to one new time. `minutes` is for the first of them. */
+function moveThese(s: State, list: Appt[], i: To & { tell: boolean }, now: Date) {
+  if (!goodLength(i.minutes)) throw new Problem(BAD_LENGTH)
+  const [a] = list, stays = a.start === `${i.date}T${i.time}`
+  // Staying at the same time, it still shares the visit with the others.
+  const all = stays ? together(s, a) : list
+  const start = checkTime(s, { ...i, pets: all.map(x => x.petId), minutes: total(all) - a.minutes + i.minutes }, now, new Set(all.map(x => x.id)))
+  a.minutes = i.minutes
+  if (!stays) for (const x of list) changeTime(s, x, start, i.tell, now)
+}
+/** Moves just this pet. */
+export function move(s: State, id: number, i: To & { tell: boolean }, now: Date): Appt {
   const a = getAppt(s, id)
   if (!canMove(a)) throw new Problem('Only an upcoming appointment can be moved.')
-  const start = checkTime(s, { ...i, petId: a.petId }, now, id)
-  a.minutes = i.minutes
-  if (start !== a.start) changeTime(s, a, start, i.tell, now)
+  moveThese(s, [a], i, now)
+  return a
+}
+/** Moves this pet and the ones coming with it. */
+export function moveTogether(s: State, id: number, i: To & { tell: boolean }, now: Date): Appt {
+  const a = getAppt(s, id)
+  if (!canMove(a)) throw new Problem('Only an upcoming appointment can be moved.')
+  moveThese(s, [a, ...together(s, a).filter(x => x !== a && canMove(x))], i, now)
   return a
 }
 
@@ -110,20 +160,27 @@ export function setStatus(s: State, id: number, to: Status, now: Date, tell = tr
   return a
 }
 
-/** The visits of a repeating booking that are still on, in order. */
+/** The same change for several visits. Any that can't change that way are left as they are. */
+export function setStatusAll(s: State, ids: number[], to: Status, now: Date, tell = true) {
+  const list = ids.map(id => getAppt(s, id)).filter(a => canChange(a.status, to))
+  if (!list.length) throw new Problem('This appointment has already changed. Check its status and try again.')
+  for (const a of list) setStatus(s, a.id, to, now, tell)
+}
+
+/** One pet's visits in a repeating booking that are still on, in order. */
 export const seriesOf = (s: State, a: Appt) =>
-  a.series ? s.appts.filter(x => x.series === a.series && x.status !== 'cancelled').sort((x, y) => x.start.localeCompare(y.start)) : [a]
+  a.series ? s.appts.filter(x => x.series === a.series && x.petId === a.petId && x.status !== 'cancelled').sort((x, y) => x.start.localeCompare(y.start)) : [a]
 /** This visit and the ones after it that can still change. */
 export const laterIn = (s: State, a: Appt) => seriesOf(s, a).filter(x => canMove(x) && x.start >= a.start)
 
 
-export function openTimes(s: State, i: { petId: number; date: string; minutes: number; ignoreId?: number }, now: Date): string[] {
+export function openTimes(s: State, i: { petId: number | number[]; date: string; minutes: number; ignore?: ReadonlySet<number> }, now: Date): string[] {
   const { openTime, closeTime, closedDays } = s.settings
-  if (!validDate(i.date) || !(i.minutes >= 5 && i.minutes <= 600) || closedDays.includes(weekday(i.date))) return []
-  const out: string[] = [], close = `${i.date}T${closeTime}`, from = addDays(i.date, -1), to = addDays(i.date, 2)
+  if (!validDate(i.date) || !(i.minutes >= 5 && i.minutes <= 1440) || closedDays.includes(weekday(i.date))) return []
+  const out: string[] = [], close = `${i.date}T${closeTime}`, from = addDays(i.date, -2), to = addDays(i.date, 2)
   const near = { ...s, appts: s.appts.filter(a => a.start >= from && a.start < to) }
   for (let t = `${i.date}T${openTime}`; addMinutes(t, i.minutes) <= close; t = addMinutes(t, 30))
-    if (t >= stamp(now) && !problemAt(near, i.petId, t, i.minutes, i.ignoreId === undefined ? undefined : new Set([i.ignoreId]))) out.push(timeOf(t))
+    if (t >= stamp(now) && !problemAt(near, i.petId, t, i.minutes, i.ignore)) out.push(timeOf(t))
   return out
 }
 

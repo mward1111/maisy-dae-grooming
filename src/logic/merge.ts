@@ -71,7 +71,7 @@ function mergeAppt(was: any, mine: any, theirs: any) {
 export function addFrom(s: State, old: State): { clients: number; pets: number; visits: number } {
   const added = { clients: 0, pets: 0, visits: 0 }, haveText = new Set(s.texts.map(t => t.key)), here = new Map(s.appts.map(a => [a.id, a]))
   // Where each old pet, visit and repeating booking ended up.
-  const pets = new Map<number, Pet>(), visits = new Map<number, number>(), series = new Map<number, number>()
+  const pets = new Map<number, Pet>(), visits = new Map<number, number>(), series = new Map<number, number>(), family = new Map<number, number>()
   for (const c of old.clients) {
     let mine = s.clients.find(x => x.phone === c.phone)
     if (!mine) { mine = { ...structuredClone(c), id: newId() }; s.clients.push(mine); added.clients++ }
@@ -92,7 +92,8 @@ export function addFrom(s: State, old: State): { clients: number; pets: number; 
         const id = newId()
         visits.set(a.id, id)
         if (a.series && !series.has(a.series)) series.set(a.series, newId())
-        s.appts.push({ ...structuredClone(a), id, petId: pet.id, ...(a.series && { series: series.get(a.series) }) }); added.visits++
+        if (a.family && !family.has(a.family)) family.set(a.family, newId())
+        s.appts.push({ ...structuredClone(a), id, petId: pet.id, ...(a.series && { series: series.get(a.series) }), ...(a.family && { family: family.get(a.family) }) }); added.visits++
       }
     }
   }

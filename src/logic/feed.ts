@@ -1,6 +1,5 @@
-import { endOf } from './booking'
-import { formatPhone, fullName, getClient, getPet, serviceNames, type State } from './state'
-import { addDays, dateOf, moment, stamp } from './time'
+import { formatPhone, fullName, getClient, getPet, serviceNames, type Appt, type State } from './state'
+import { addDays, addMinutes, dateOf, moment, stamp } from './time'
 
 const utc = (d: Date) => d.toISOString().replace(/[-:]|\.\d+/g, '')
 const text = (s: string) => s.replace(/[\\;,]/g, '\\$&').replace(/\r?\n/g, '\\n')
@@ -24,10 +23,17 @@ export function calendarFeed(s: State, now: Date, people: boolean, made = new Da
   const list = s.appts.filter(a => a.start >= from && a.status !== 'cancelled' && a.status !== 'no_show').sort((a, b) => a.start.localeCompare(b.start) || a.id - b.id).slice(0, 3000)
   // A calendar must contain something, so an empty one says which clock it uses.
   if (!list.length) lines.push('BEGIN:VTIMEZONE', 'TZID:UTC', 'BEGIN:STANDARD', 'DTSTART:19700101T000000', 'TZOFFSETFROM:+0000', 'TZOFFSETTO:+0000', 'END:STANDARD', 'END:VTIMEZONE')
-  for (const a of list) {
-    const pet = getPet(s, a.petId), client = getClient(s, pet.clientId)
-    lines.push('BEGIN:VEVENT', `UID:${a.id}@maisy-dae-grooming`, `DTSTAMP:${utc(made)}`, `LAST-MODIFIED:${utc(made)}`, `DTSTART:${at(a.start)}`, `DTEND:${at(endOf(a))}`,
-      `SUMMARY:${text(`${pet.name}: ${serviceNames(s, a.serviceIds)}${a.status === 'unconfirmed' ? ' (unconfirmed)' : ''}`)}`)
+  const visits = new Map<string, Appt[]>()
+  for (const a of list) { const key = a.family ? `${a.family}@${a.start}` : String(a.id), v = visits.get(key); if (v) v.push(a); else visits.set(key, [a]) }
+  const named = new Set<number>()
+  for (const v of visits.values()) {
+    v.sort((x, y) => getPet(s, x.petId).name.localeCompare(getPet(s, y.petId).name))
+    const [a] = v, client = getClient(s, getPet(s, a.petId).clientId)
+    // Named after the visit, not a pet, so it stays the same event when one of several drops out.
+    const uid = a.family && !named.has(a.family) ? a.family : a.id
+    named.add(uid)
+    lines.push('BEGIN:VEVENT', `UID:${uid}@maisy-dae-grooming`, `DTSTAMP:${utc(made)}`, `LAST-MODIFIED:${utc(made)}`, `DTSTART:${at(a.start)}`, `DTEND:${at(addMinutes(a.start, v.reduce((n, x) => n + x.minutes, 0)))}`,
+      `SUMMARY:${text(v.map(x => `${getPet(s, x.petId).name}: ${serviceNames(s, x.serviceIds)}`).join('; ') + (v.some(x => x.status === 'unconfirmed') ? ' (unconfirmed)' : ''))}`)
     if (people) lines.push(`DESCRIPTION:${text(`${fullName(client)}, ${formatPhone(client.phone)}`)}`)
     lines.push('END:VEVENT')
   }

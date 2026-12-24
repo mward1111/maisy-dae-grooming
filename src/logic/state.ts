@@ -35,6 +35,8 @@ export interface Appt {
   tell: boolean
   /** Shared by the visits of one repeating booking. */
   series?: number
+  /** Shared by pets of one client booked to come together. They count as together while they start at the same time. */
+  family?: number
 }
 /** 'opened' means the messages app was opened, but nobody has said whether the text went. */
 export type Outcome = 'opened' | 'sent' | 'skipped'
@@ -65,7 +67,7 @@ export interface Settings {
   zone: string | null
 }
 /** Raise this, and teach `upgrade` the old shape, whenever saved data changes shape. */
-export const VERSION = 3
+export const VERSION = 4
 export interface State {
   version: typeof VERSION; ready: boolean; sample: boolean
   settings: Settings; clients: Client[]; pets: Pet[]; services: Service[]; appts: Appt[]; texts: TextLog[]
@@ -150,6 +152,8 @@ const find = <T extends { id: number }>(list: T[], id: number, what: string) => 
 export const getClient = (s: State, id: number) => find(s.clients, id, 'client')
 export const getPet = (s: State, id: number) => find(s.pets, id, 'pet')
 export const getAppt = (s: State, id: number) => find(s.appts, id, 'appointment')
+/** "Bella, Coco and Pip", in the same order on every device. */
+export const petNames = (pets: Pet[]) => { const n = [...new Set(pets.map(p => p.name))].sort((a, b) => a.localeCompare(b)); return n.length > 1 ? `${n.slice(0, -1).join(', ')} and ${n.at(-1)}` : n[0] ?? '' }
 export const fullName = (c: Client) => `${c.firstName} ${c.lastName}`.trim()
 export const serviceNames = (s: State, ids: number[]) =>
   ids.map(id => s.services.find(x => x.id === id)?.name ?? 'Removed service').join(', ')
