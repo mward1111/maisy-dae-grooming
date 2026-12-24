@@ -55,11 +55,12 @@ describe('texts', () => {
     expect(texts(s)).toEqual([])
     expect(texts(s, at('2027-02-21 09:00')).map(t => [t.kind, t.appt!.start])).toEqual([['reminder', '2027-02-23T10:00']])
   })
-  test('unsent, it still comes before the first reminder', () => {
+  test('unsent until the day before, it does the first reminder\'s job too', () => {
     const { s, bella } = seed(); make(s, bella.id)
     expect(texts(s, at('2027-01-11 09:00')).map(t => t.kind)).toEqual(['series'])
     logText(s, texts(s, at('2027-01-11 09:00'))[0], 'sent', at('2027-01-11 09:00'))
-    expect(texts(s, at('2027-01-11 09:01')).map(t => t.kind)).toEqual(['reminder'])
+    // It names tomorrow's time, so a separate reminder would be a repeat.
+    expect(texts(s, at('2027-01-11 09:01'))).toEqual([])
   })
   test('different times are spelled out, and a long list is shortened', () => {
     const { s, bella } = seed(), p = plan(s, bella.id, { count: 3 }); p[1].time = '14:00'

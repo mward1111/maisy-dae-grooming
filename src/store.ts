@@ -207,7 +207,7 @@ export async function openStore() {
     async goTo(book: State) {
       await set('undo', state)
       // On a device that left its shop, this is now a different book, so it can't rejoin as if nothing happened.
-      if (!(await get('conn'))) { await set('left', undefined); await this.clearSync() }
+      if (!(await get('conn')) || await get('signed-out')) { await set('left', undefined); await this.clearSync() }
       await this.update(s => {
         const { lastBackup, calendar, zone } = s.settings, sent = s.texts
         Object.assign(s, structuredClone(book)); Object.assign(s.settings, { lastBackup, calendar, zone })

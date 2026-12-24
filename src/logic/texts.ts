@@ -1,5 +1,6 @@
 import { canMove, endOf } from './booking'
 import { getClient, getPet, KINDS, Problem, wordingOf, type Appt, type Client, type Kind, type Outcome, type Pet, type State, type TextLog } from './state'
+import { heardAbout, OTHER, place, type Heard, type Told } from './told'
 import { addDays, dateLabel, dateOf, daysBetween, stamp, timeLabel } from './time'
 
 export const PLACEHOLDERS = ['client', 'pet', 'shop', 'date', 'time', 'confirm', 'dates'] as const
@@ -17,7 +18,7 @@ export interface TextItem {
   opened: boolean
   /** Which visits it speaks for, and what it says of each. */
   told?: Record<string, string | null>
-  named?: Record<string, string>
+  moves?: Record<string, number>
 }
 
 export function fillWording(wording: string, values: Record<(typeof PLACEHOLDERS)[number], string>) {
@@ -42,50 +43,20 @@ export function writeText(s: State, kind: Kind, petId: number, a?: Appt, starts:
   })
 }
 
-/** A start time, null for "it's off", or OTHER: some earlier time that an old record didn't note. */
-type Told = string | null
-const OTHER = 'other'
-interface Fact { sent?: Told; settled?: Told; opened?: Told }
 /** Looked up once per list, because a shop collects tens of thousands of texts. */
-interface Found { texts: Map<string, TextLog>; pets: Map<number, Pet>; series: Map<number, Appt[]>; facts: Map<number, Fact> }
-
-function toldBy(t: TextLog, appts: Map<number, Appt>): Record<string, Told> {
-  if (t.told) return t.told
-  if (!t.apptId || t.kind === 'ready' || t.kind === 'rebook') return {}
-  if (t.kind === 'cancelled') return { [t.apptId]: null }
-  const a = appts.get(t.apptId)
-  return a ? { [t.apptId]: Number(t.key.split(':')[2]) === a.moves ? a.start : OTHER } : {}
-}
+interface Found { texts: Map<string, TextLog>; pets: Map<number, Pet>; series: Map<number, Appt[]>; heard: Map<number, Heard[]> }
 function index(s: State): Found {
-  const appts = new Map(s.appts.map(a => [a.id, a])), series = new Map<number, Appt[]>(), facts = new Map<number, Fact>()
+  const series = new Map<number, Appt[]>()
   for (const a of s.appts) if (a.series) { const l = series.get(a.series); if (l) l.push(a); else series.set(a.series, [a]) }
-  // Oldest first, so the latest word on each visit is what stays.
-  // A finished visit has nothing left to tell, unless its client was told some other time. That rules out most of the history.
-  const news = s.texts.filter(t => {
-    if (t.kind === 'ready' || t.kind === 'rebook') return false
-    const a = t.apptId && t.kind !== 'series' && t.kind !== 'stopped' ? appts.get(t.apptId) : undefined
-    return a?.status !== 'done' || (!!t.told && t.told[a.id] !== a.start)
-  }).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : (a.ms ?? 0) - (b.ms ?? 0)))
-  for (const t of news) {
-    const told = toldBy(t, appts)
-    for (const id in told) {
-      let fact = facts.get(Number(id))
-      if (!fact) facts.set(Number(id), fact = {})
-      // Sent by a device that was out of step: it cancelled a time the client no longer had in mind.
-      if (told[id] === null && t.named && typeof fact.sent === 'string' && fact.sent !== OTHER && fact.sent !== t.named[id]) continue
-      if (t.outcome === 'opened') fact.opened = told[id]
-      else { fact.settled = told[id]; delete fact.opened; if (t.outcome === 'sent') fact.sent = told[id] }
-    }
-  }
-  return { texts: new Map(s.texts.map(t => [t.key, t])), pets: new Map(s.pets.map(p => [p.id, p])), series, facts }
+  return { texts: new Map(s.texts.map(t => [t.key, t])), pets: new Map(s.pets.map(p => [p.id, p])), series, heard: heardAbout(s, new Map(s.appts.map(a => [a.id, a]))) }
 }
 
 type Facts = Record<string, Told>
 const sameFacts = (a: Facts, b: Facts) => { const k = Object.keys(a); return k.length === Object.keys(b).length && k.every(x => a[x] === b[x]) }
-function item(s: State, f: Found, kind: Kind, key: string, petId: number, a?: Appt, told?: Facts, starts?: string[], named?: Record<string, string>): TextItem {
+function item(s: State, f: Found, kind: Kind, key: string, petId: number, a?: Appt, told?: Facts, moves?: Record<string, number>, starts?: string[]): TextItem {
   const pet = getPet(s, petId), client = getClient(s, pet.clientId), log = f.texts.get(key)
   return {
-    key, kind, client, pet, appt: a, told, named, body: writeText(s, kind, petId, a, starts),
+    key, kind, client, pet, appt: a, told, moves, body: writeText(s, kind, petId, a, starts),
     by: client.prefersCall ? 'call' : 'text', opened: log?.outcome === 'opened' && (!log.told || !told || sameFacts(log.told, told)),
   }
 }
@@ -97,23 +68,30 @@ const listKey = (kind: Kind, series: number, told: Facts) => {
 }
 
 const HERE = new Set(['checked_in', 'ready', 'done'])
-const stillExpects = (v: Told | undefined, a: Appt, now: string) => typeof v === 'string' && v !== OTHER && v !== a.start && v > now
-/** What the client needs to hear about a visit: that it's on at this time, or that the one they know of is off. */
-function newsOf(f: Found, a: Appt, now: string): { on: Kind } | { off: string; unheard: boolean } | null {
-  const { sent, settled, opened } = f.facts.get(a.id) ?? {}
-  // If the messages app was opened but nobody said whether it went, the client may know.
-  const believes = opened !== undefined ? opened : sent
+/** A time they were told for a visit that has taken place, by a device that hadn't heard. Arriving settles all earlier news. */
+const stray = (h: Heard, a: Appt, now: string) => typeof h.v === 'string' && h.v !== a.start && h.v > now && !h.old
+
+/**
+ * What the client needs to hear about a visit: that it's on at this time, or that the ones they may expect are off.
+ * A text that was opened but never answered might have gone, so it's enough to raise a doubt, never to settle one.
+ */
+function newsOf(f: Found, a: Appt, now: string): { on: Kind } | { off: string[]; unheard: boolean } | null {
+  const heard = f.heard.get(a.id) ?? [], firm = heard.filter(h => !h.maybe)
   if (canMove(a) && a.start > now) {
-    if (settled === a.start || (sent === a.start && opened === undefined) || !a.tell) return null
-    return { on: typeof believes === 'string' && believes !== a.start ? 'moved' : 'booked' }
+    if (firm.length && heard.every(h => h.v === a.start)) return null
+    if (!a.tell && !firm.some(h => h.v === a.start)) return null
+    return { on: heard.some(h => h.v !== null && h.v !== a.start) ? 'moved' : 'booked' }
   }
-  // Another device, not yet in step, may have told them a new time for a visit that has since taken place.
-  if (HERE.has(a.status)) return stillExpects(believes, a, now) ? { off: believes as string, unheard: false } : null
+  const off = (list: Heard[]) => {
+    const times = [...new Set(list.flatMap(h => (h.v === null ? [] : [h.v === OTHER ? a.start : h.v])))].filter(x => x > now).sort()
+    return times.length ? { off: times, unheard: false } : null
+  }
+  if (HERE.has(a.status)) return off(heard.filter(h => stray(h, a, now)))
   const missed = a.start <= now && (canMove(a) || a.status === 'no_show')
-  if (believes === null || settled === null || !(missed || (a.status === 'cancelled' && a.tell))) return null
+  if (!missed && !(a.status === 'cancelled' && (a.tell || firm.some(h => h.v === null)))) return null
   // Without any text they may still know, from the phone or the counter, so a cancellation is offered all the same.
-  const unheard = believes === undefined, expected = unheard || believes === OTHER ? a.start : believes
-  return expected > now ? { off: expected, unheard } : null
+  if (!heard.length) return !missed && a.start > now ? { off: [a.start], unheard: true } : null
+  return off(heard)
 }
 
 const URGENCY: Kind[] = ['ready', 'cancelled', 'stopped', 'moved', 'series', 'nudge', 'reminder', 'booked']
@@ -123,64 +101,68 @@ const URGENCY: Kind[] = ['ready', 'cancelled', 'stopped', 'moved', 'series', 'nu
  */
 export function textsToSend(s: State, nowDate: Date, f = index(s)): TextItem[] {
   const now = stamp(nowDate), today = dateOf(now), from = addDays(today, -2), { remindDays } = s.settings, out: TextItem[] = []
-  const lists = new Map<number, { on: Appt[]; off: [Appt, string, boolean][] }>(), quiet = new Set<number>()
-  const add = (kind: Kind, key: string, a: Appt, told?: Facts, starts?: string[], named?: Record<string, string>) => out.push(item(s, f, kind, key, a.petId, a, told, starts, named))
-  const cancelled = (a: Appt, start: string) => add('cancelled', `cancelled:${a.id}`, a, { [a.id]: null }, [start], { [a.id]: start })
-  const handled = (kind: Kind, a: Appt) => {
-    const t = f.texts.get(`${kind}:${a.id}:${a.moves}`)
-    return t && t.outcome !== 'opened' && (!t.told || t.told[a.id] === a.start) ? t : null
-  }
+  const lists = new Map<number, { on: Appt[]; off: [Appt, string[], boolean][] }>(), quiet = new Set<number>()
+  const add = (kind: Kind, key: string, about: Appt[], told?: Facts, starts?: string[]) =>
+    out.push(item(s, f, kind, key, about[0].petId, about[0], told, told && Object.fromEntries(about.map(a => [a.id, a.moves])), starts))
+  // Earlier versions left the time out of the key.
+  const keyOf = (kind: Kind, a: Appt) => { const old = `${kind}:${a.id}:${a.moves}`, t = f.texts.get(old); return t && (!t.told || t.told[a.id] === a.start) ? old : `${old}:${a.start}` }
+  const handled = (kind: Kind, a: Appt) => { const t = f.texts.get(keyOf(kind, a)); return t && t.outcome !== 'opened' ? t : null }
   const inWindow = (a: Appt) => daysBetween(a.timeSetAt, a.start) > remindDays && daysBetween(now, a.start) <= remindDays
-  const single = (a: Appt, kind: Kind) => {
+  const single = (a: Appt, kind: Kind, gone: Appt[] = []) => {
     // Someone who has heard nothing yet, this close to the day, needs only the reminder.
     const k = kind === 'booked' && inWindow(a) && !handled('reminder', a) ? 'reminder' : kind
-    add(k, `${k}:${a.id}:${a.moves}`, a, { [a.id]: a.start })
+    add(k, keyOf(k, a), [a, ...gone], { [a.id]: a.start, ...Object.fromEntries(gone.map(x => [x.id, null])) })
     quiet.add(a.id)
   }
+  const cancelled = (off: [Appt, string[], boolean][], series: number) => {
+    const about = off.map(([a]) => a), told = Object.fromEntries(about.map(a => [a.id, null])), starts = off.flatMap(([, x]) => x)
+    if (starts.length === 1) add('cancelled', `cancelled:${about[0].id}`, about, told, starts)
+    else add('stopped', listKey('stopped', series, Object.fromEntries(off.map(([a, x]) => [a.id, x.join()]))), about, told, starts)
+  }
 
-  const recent = s.appts.filter(a => {
-    const fact = f.facts.get(a.id)
-    return HERE.has(a.status) ? (a.status === 'ready' && a.start >= from) || (!!fact && stillExpects(fact.opened ?? fact.sent, a, now)) : a.start >= from || !!fact
-  })
+  const recent = s.appts.filter(a => HERE.has(a.status) ? (a.status === 'ready' && a.start >= from) || !!f.heard.get(a.id)?.some(h => stray(h, a, now)) : a.start >= from || f.heard.has(a.id))
   for (const a of recent) {
     if (!f.pets.get(a.petId)?.active) { quiet.add(a.id); continue }
     if (a.status === 'ready') {
       const t = f.texts.get(`ready:${a.id}`)
-      if (daysBetween(a.start, now) <= 1 && (!t || t.outcome === 'opened')) add('ready', `ready:${a.id}`, a)
+      if (daysBetween(a.start, now) <= 1 && (!t || t.outcome === 'opened')) add('ready', `ready:${a.id}`, [a])
     }
     const news = newsOf(f, a, now)
     if (!news) continue
-    if (!a.series) { if ('on' in news) single(a, news.on); else cancelled(a, news.off); continue }
+    if (!a.series) { if ('on' in news) single(a, news.on); else cancelled([[a, news.off, news.unheard]], a.id); continue }
     let l = lists.get(a.series)
     if (!l) lists.set(a.series, l = { on: [], off: [] })
     if ('on' in news) l.on.push(a); else l.off.push([a, news.off, news.unheard])
   }
   for (const [series, { on, off: dropped }] of lists) {
-    const all = f.series.get(series)!.filter(a => canMove(a) && a.start > now).sort((a, b) => a.start.localeCompare(b.start))
-    // Visits dropped before the client heard of the series simply aren't in the list they get.
-    const off = all.length ? dropped.filter(([, , unheard]) => !unheard) : dropped
-    if (off.length === 1) cancelled(off[0][0], off[0][1])
-    else if (off.length) { const told = Object.fromEntries(off.map(([a]) => [a.id, null])); add('stopped', listKey('stopped', series, told), off[0][0], told, off.map(([, start]) => start), Object.fromEntries(off.map(([a, start]) => [a.id, start]))) }
+    // Visits dropped before the client heard of the series simply aren't in the list they are about to get.
+    const off = on.length ? dropped.filter(([, , unheard]) => !unheard) : dropped, gone = on.length ? dropped.filter(([, , unheard]) => unheard).map(([a]) => a) : []
+    if (off.length) cancelled(off, series)
     if (!on.length) continue
     // "Bella's appointment is now…" would leave them guessing which one, so with several visits the whole list goes.
-    if (all.length === 1) { const news = newsOf(f, all[0], now); if (news && 'on' in news) single(all[0], news.on); continue }
-    const told = Object.fromEntries(all.map(a => [a.id, a.start]))
-    add('series', listKey('series', series, told), all[0], told, all.map(a => a.start))
+    const all = f.series.get(series)!.filter(a => canMove(a) && a.start > now).sort((a, b) => a.start.localeCompare(b.start))
+    if (all.length === 1) { const news = newsOf(f, all[0], now); if (news && 'on' in news) single(all[0], news.on, gone); continue }
+    const told: Facts = Object.fromEntries([...all.map(a => [a.id, a.start]), ...gone.map(a => [a.id, null])])
+    add('series', listKey('series', series, told), [...all, ...gone], told, all.map(a => a.start))
     for (const a of all) quiet.add(a.id)
   }
   for (const a of recent) {
     if (quiet.has(a.id) || !canMove(a) || a.start <= now) continue
-    const reminding = inWindow(a), key = (k: Kind) => `${k}:${a.id}:${a.moves}`
-    if (reminding && !handled('reminder', a)) { add('reminder', key('reminder'), a, { [a.id]: a.start }); continue }
-    const asked = reminding ? handled('reminder', a) : handled('moved', a) ?? handled('booked', a)
-    if (daysBetween(now, a.start) === 1 && a.status === 'unconfirmed' && asked?.outcome === 'sent' && dateOf(asked.at) < today && !handled('nudge', a)) add('nudge', key('nudge'), a, { [a.id]: a.start })
+    // Any text naming the time this close to the day has done the reminder's job.
+    const fresh = f.heard.get(a.id)?.some(h => h.sent && h.v === a.start && daysBetween(h.at, a.start) <= remindDays)
+    const due = inWindow(a) && !fresh, reminded = handled('reminder', a)
+    if (due && !reminded) { add('reminder', keyOf('reminder', a), [a], { [a.id]: a.start }); continue }
+    const asked = reminded ?? handled('moved', a) ?? handled('booked', a)
+    if (daysBetween(now, a.start) === 1 && a.status === 'unconfirmed' && asked?.outcome === 'sent' && dateOf(asked.at) < today && !handled('nudge', a)) add('nudge', keyOf('nudge', a), [a], { [a.id]: a.start })
   }
   return out.sort((a, b) => URGENCY.indexOf(a.kind) - URGENCY.indexOf(b.kind) || a.appt!.start.localeCompare(b.appt!.start))
 }
 
 export function logText(s: State, t: TextItem, outcome: Outcome, now: Date) {
-  s.texts = s.texts.filter(x => x.key !== t.key)
-  s.texts.push({ key: t.key, kind: t.kind, clientId: t.client.id, petId: t.pet.id, apptId: t.appt?.id, body: t.body, at: stamp(now), ms: +now, outcome, ...(t.told && { told: t.told }), ...(t.named && { named: t.named }) })
+  const was = s.texts.find(x => x.key === t.key)
+  s.texts = s.texts.filter(x => x !== was)
+  const news = t.told && { told: t.told, moves: t.moves, ...place(s, Object.keys(t.told).map(Number), outcome, was) }
+  s.texts.push({ key: t.key, kind: t.kind, clientId: t.client.id, petId: t.pet.id, apptId: t.appt?.id, body: t.body, at: stamp(now), ms: +now, outcome, ...news })
 }
 /** "Not sent": offer it again. */
 export const forgetText = (s: State, key: string) => { s.texts = s.texts.filter(x => x.key !== key) }

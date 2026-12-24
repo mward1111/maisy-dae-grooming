@@ -1,4 +1,5 @@
 import { getAppt, getPet, newId, Problem, type Appt, type Pet, type Size, type State, type Status } from './state'
+import { noteArrival, noteInPerson, noteOlder } from './told'
 import { addDays, addMinutes, dateOf, shortDate, stamp, timeOf, validDate, validTime, weekday } from './time'
 
 const NEXT: Record<Status, Status[]> = {
@@ -74,6 +75,7 @@ export function book(s: State, i: BookInput, now: Date): Appt {
     tax: i.tax ?? taxFor(s, i.price, i.serviceIds, pet.size), notes: i.notes.trim(), status: 'unconfirmed', moves: 0, timeSetAt: stamp(now), tell: i.tell,
   }
   s.appts.push(a)
+  if (!i.tell) noteInPerson(s, a, start, now)
   if (i.saveUsual) pet.usual = { serviceIds: [...i.serviceIds], minutes: i.minutes, price: i.price }
   return a
 }
@@ -83,15 +85,26 @@ export function move(s: State, id: number, i: { date: string; time: string; minu
   if (!canMove(a)) throw new Problem('Only an upcoming appointment can be moved.')
   const start = checkTime(s, { ...i, petId: a.petId }, now, id)
   a.minutes = i.minutes
-  if (start !== a.start) Object.assign(a, { start, status: 'unconfirmed', moves: a.moves + 1, timeSetAt: stamp(now), tell: i.tell })
+  if (start !== a.start) changeTime(s, a, start, i.tell, now)
   return a
 }
 
-export function setStatus(s: State, id: number, to: Status, _now: Date, tell = true): Appt {
+export function changeTime(s: State, a: Appt, start: string, tell: boolean, now: Date) {
+  noteOlder(s, a, now)
+  Object.assign(a, { start, status: 'unconfirmed', moves: a.moves + 1, timeSetAt: stamp(now), tell })
+  if (!tell) noteInPerson(s, a, start, now)
+}
+
+export function setStatus(s: State, id: number, to: Status, now: Date, tell = true): Appt {
   const a = getAppt(s, id)
   if (!canChange(a.status, to)) throw new Problem('This appointment has already changed. Check its status and try again.')
+  if (to === 'cancelled') noteOlder(s, a, now)
+  if (to === 'checked_in' && canMove(a)) noteArrival(s, a, now)
   a.status = to
-  if (to === 'cancelled') a.tell = tell
+  if (to === 'cancelled') {
+    a.tell = tell
+    if (!tell) noteInPerson(s, a, null, now)
+  }
   return a
 }
 

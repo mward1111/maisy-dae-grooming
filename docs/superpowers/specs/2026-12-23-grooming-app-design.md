@@ -81,7 +81,11 @@ Requested by the shop. Booking can repeat every 1 to 52 weeks, starting from the
 - Each visit is a normal appointment with its own price, status, reminders and calendar entry, linked by a shared `series` number.
 - Moving or cancelling asks "just this visit" or "this and all later ones". Later visits move by the same number of days to the same time; ones that don't fit stay put and are named.
 - The client gets one text listing the dates.
-- **What to text is worked out, not remembered.** Each text records what it told the client: every visit's time, or that it's off. The app compares the latest of those with the book and offers a text whenever they differ. It doesn't matter which device made a change, or in what order. `test/belief.test.ts` checks this with a pretend client who reads the texts.
+- **What to text is worked out, not remembered.** Each text records what it told the client: every visit's time, or that it's off. The app compares the latest of those with the book and offers a text whenever they differ. It doesn't matter which device made a change, or in what order.
+  - Each record names the earlier ones it replaces, so clocks that disagree don't matter. If two devices told a client different things without knowing of each other, both count until a newer text settles it.
+  - A text that was tapped but never answered raises a doubt and settles nothing. If it can't be ruled out, a cancellation names every time the client may expect.
+  - Skipping a text, or leaving "let them know" off, means the client was told in person. So does the pet arriving.
+  - `test/belief.test.ts` checks all this with a pretend client who reads the texts, and `test/oneoff.test.ts` covers ordinary single visits.
 - With several visits still ahead, any news goes as the full list, because "Bella's appointment is now…" wouldn't say which.
 - A cancellation is offered even if no text ever went out, since the client may have been told in person.
 - Coming back to a shop never deletes anything there. What was deleted while away comes back.

@@ -7,12 +7,12 @@ import { Miniflare } from 'miniflare'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { open } from '../src/crypto'
 import { alertsFor } from '../src/logic/alerts'
-import { setStatus } from '../src/logic/booking'
+import { move, setStatus } from '../src/logic/booking'
 import { deleteClient, saveClient } from '../src/logic/state'
 import { sampleState } from '../src/logic/sample'
 import { openStore } from '../src/store'
 import { createSync } from '../src/sync'
-import { bookAt, seed } from './helpers'
+import { bookAt, NOW, seed } from './helpers'
 
 const ORIGIN = 'https://mward1111.github.io', PIC = 'data:image/jpeg;base64,/9j/4AAQ', PASSWORD = 'three random words'
 const code = (await build({ entryPoints: ['server/worker.ts'], bundle: true, write: false, format: 'esm', external: ['cloudflare:workers'] })).outputFiles[0].text
@@ -185,6 +185,14 @@ test('nothing done while away can delete the shop\'s clients', async () => {
   await b.sync.leave(); await b.store.update(s => { for (const c of [...s.clients]) deleteClient(s, c.id) })
   await b.sync.join(PASSWORD, 'iPad'); await a.sync.run()
   expect(names(a)).toEqual(['Dana', 'Eve', 'Sam']); expect(names(b)).toEqual(['Dana', 'Eve', 'Sam'])
+})
+test('a signed-out device that goes back cannot move the shop\'s visits', async () => {
+  const { a, b } = await pair()
+  const v = await a.store.update(s => bookAt(s, a.max.id, '2027-01-12 10:00')); await a.sync.run(); await b.sync.run(); await b.store.keepCopy('2027-01-01')
+  await a.store.update(s => { move(s, v.id, { date: '2027-01-14', time: '11:00', minutes: 60, tell: true }, NOW) }); await a.sync.run(); await b.sync.run()
+  await a.sync.removeDevice((await a.sync.devices()).find(d => !d.me)!.id); await b.sync.run()
+  await b.store.restoreCopy('2027-01-01'); await b.sync.join(PASSWORD, 'iPad'); await a.sync.run()
+  for (const d of [a, b]) expect(d.store.state.appts.map(x => x.start)).toEqual(['2027-01-14T11:00'])
 })
 test('leaving, starting over, then coming back cannot wipe the shop', async () => {
   const { a, b } = await pair()

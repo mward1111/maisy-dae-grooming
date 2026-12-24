@@ -192,6 +192,7 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
     } catch (e) {
       const code = e instanceof Refused ? e.code : -1
       if (code === -1) console.error(e)
+      if (code === 401) await store.set('signed-out', true)
       report({ at: status.at, state: code === 401 ? 'signed-out' : code === 426 ? 'update' : 'offline' })
       if (joining) throw e
     }
@@ -207,7 +208,7 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
   /** Starts using a connection. What was synced before is kept only when returning to the same shop. */
   const connect = async (c: Conn, returning = false) => {
     if (!returning) { await store.clearSync(); await store.set('calendar-id', undefined); await store.set('unanswered', undefined) }
-    await store.set('left', undefined); await store.set('conn', c)
+    await store.set('left', undefined); await store.set('signed-out', undefined); await store.set('conn', c)
     conn = c; onServer = null; partial = null; broken = false; sentAlerts = ''; sentFeed = ''; sent = photosDone = alertsDone = feedDone = null
   }
   const checkPassword = (p: string) => { if (p.length < 10) throw new Problem('Use at least 10 characters. A few random words work well.') }

@@ -1,4 +1,4 @@
-import { book, canMove, laterIn, problemAt, setStatus, type BookInput } from './booking'
+import { book, canMove, changeTime, laterIn, problemAt, setStatus, type BookInput } from './booking'
 import { getAppt, newId, Problem, type Appt, type State } from './state'
 import { addDays, dateLabel, dateOf, daysBetween, stamp, validDate, validTime } from './time'
 export { laterIn, seriesOf } from './booking'
@@ -67,7 +67,7 @@ export function moveLater(s: State, id: number, to: To & { tell: boolean }, now:
     const x = getAppt(s, v.id), start = `${v.date}T${v.time}`
     if (v.problem) { left.push(dateOf(x.start)); continue }
     x.minutes = to.minutes
-    if (start !== x.start) Object.assign(x, { start, status: 'unconfirmed', moves: x.moves + 1, timeSetAt: stamp(now), tell: to.tell })
+    if (start !== x.start) changeTime(s, x, start, to.tell, now)
   }
   return { moved: plan.length - left.length, left }
 }

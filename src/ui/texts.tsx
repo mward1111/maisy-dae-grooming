@@ -6,7 +6,7 @@ import { Avatar, Empty, KIND_LABEL, Page, TextAction, useData, useNow, useBatch,
 export function Texts() {
   const s = useData(), now = useNow(), list = useTexts(now), due = dueBack(s, now)
   const [soon, more] = useBatch(due, 20)
-  const past = s.texts.filter(t => t.outcome !== 'opened').sort((a, b) => b.at.localeCompare(a.at)).slice(0, 50)
+  const past = s.texts.filter(t => t.outcome !== 'opened' && !t.key.startsWith('quiet:')).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 50)
   return <Page title="Texts" sub={list.length ? `${list.length} to send` : 'All caught up'}>
     {!list.length && <Empty title="Nothing to send"><p>Confirmations and reminders appear here when they're due.</p></Empty>}
     <ul class="queue">{list.map(t => <li key={t.key}>

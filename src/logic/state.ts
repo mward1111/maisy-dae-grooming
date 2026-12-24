@@ -43,10 +43,14 @@ export interface TextLog {
   body: string; at: string; outcome: Outcome
   /** What the client was told: each visit's start, or null for "it's off". Older records don't have it. */
   told?: Record<string, string | null>
-  /** For visits that are off: the time the text named. */
-  named?: Record<string, string>
-  /** Settles the order of texts within one minute. */
+  /** How often each visit had moved by then. */
+  moves?: Record<string, number>
   ms?: number
+  /** Its own name, and the names of the earlier records about each visit that it replaces. */
+  uid?: string
+  /** The names of records from other devices of this very same text, joined into this one. */
+  also?: string[]
+  over?: Record<string, string[]>
 }
 export interface Settings {
   shopName: string; openTime: string; closeTime: string; closedDays: number[]

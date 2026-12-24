@@ -1,4 +1,5 @@
 import { newId, type Pet, type State } from './state'
+import { joinTexts } from './told'
 
 /** Each saved thing travels on its own, under a key such as 'pet:123'. A null value means deleted. */
 export interface Incoming { k: string; rev: number; value: any }
@@ -85,7 +86,8 @@ export function addFrom(s: State, old: State): { clients: number; pets: number; 
       const starts = new Map(s.appts.filter(a => a.petId === pet.id).map(a => [a.start, a.id]))
       for (const a of old.appts.filter(a => a.petId === p.id)) {
         // The same visit, perhaps moved or cancelled here since: this book's version is the right one.
-        const same = pet.id === p.id && here.get(a.id)?.petId === pet.id ? a.id : starts.get(a.start)
+        // The first release counted 1, 2, 3, so small numbers can match by chance.
+        const same = a.id >= 1e6 && pet.id === p.id && here.get(a.id)?.petId === pet.id ? a.id : starts.get(a.start)
         if (same !== undefined) { visits.set(a.id, same); continue }
         const id = newId()
         visits.set(a.id, id)
@@ -101,9 +103,9 @@ export function addFrom(s: State, old: State): { clients: number; pets: number; 
     const key = t.kind === 'series' || t.kind === 'stopped' ? t.key : t.key.replace(`:${from}`, `:${to}`)
     if (haveText.has(key)) continue
     haveText.add(key)
-    const told = t.told && Object.fromEntries(Object.entries(t.told).flatMap(([id, v]) => visits.has(Number(id)) ? [[visits.get(Number(id))!, v]] : []))
-    const named = t.named && Object.fromEntries(Object.entries(t.named).flatMap(([id, v]) => visits.has(Number(id)) ? [[visits.get(Number(id))!, v]] : []))
-    s.texts.push({ ...structuredClone(t), key, clientId: pet.clientId, petId: pet.id, ...(apptId && { apptId }), ...(told && { told }), ...(named && { named }) })
+    const remap = <V,>(m?: Record<string, V>) => m && Object.fromEntries(Object.entries(m).flatMap(([id, v]) => visits.has(Number(id)) ? [[visits.get(Number(id))!, v]] : []))
+    const news = Object.fromEntries(Object.entries({ told: remap(t.told), moves: remap(t.moves), over: remap(t.over) }).filter(([, v]) => v))
+    s.texts.push({ ...structuredClone(t), key, clientId: pet.clientId, petId: pet.id, ...(apptId && { apptId }), ...news })
   }
   return added
 }
@@ -126,11 +128,12 @@ export function mergeIn(s: State, base: Base, incoming: Incoming[], takeTheirs =
     const was = ours ? value : base[k]?.value
     const hadIt = !!base[k] || ours
     if (k.startsWith('text:') && !takeTheirs) {
-      // A text that went out stays recorded, whatever the other device thought.
-      // If both devices sent it, the later one is the client's latest news.
-      const mineLater = mine?.outcome === 'sent' && value?.outcome === 'sent' && (mine.at > value.at || (mine.at === value.at && (mine.ms ?? 0) > (value.ms ?? 0)))
-      if (value?.outcome === 'sent') { if (!mineLater) now.set(k, structuredClone(value)); base[k] = { rev, value }; continue }
-      if (mine?.outcome === 'sent' && was?.outcome !== 'sent') { if (value) base[k] = { rev, value }; else delete base[k]; continue }
+      const settled = (t: any) => !!t && t.outcome !== 'opened'
+      // Both devices dealt with the same text.
+      if (mine && value && !same(mine, was) && !same(mine, value)) { now.set(k, joinTexts(mine, value)); base[k] = { rev, value }; continue }
+      // An answer stays recorded, even if the other device said "not sent" to its own.
+      if (settled(value) && !mine) { now.set(k, structuredClone(value)); base[k] = { rev, value }; continue }
+      if (!value && settled(mine) && !settled(was)) { delete base[k]; continue }
     }
     if (value === null) { if (!ours) now.delete(k); delete base[k]; continue }
     // Deleted here since the last sync: leave it deleted, and let that be sent.

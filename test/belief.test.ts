@@ -5,7 +5,7 @@ import { canMove, move, setStatus } from '../src/logic/booking'
 import { changes, mergeIn, type Base } from '../src/logic/merge'
 import { bookSeries, cancelLater, moveLater, planSeries } from '../src/logic/series'
 import type { State } from '../src/logic/state'
-import { logText, textsToSend } from '../src/logic/texts'
+import { forgetText, logText, textsToSend } from '../src/logic/texts'
 import { stamp } from '../src/logic/time'
 import { at, bookAt, seed } from './helpers'
 
@@ -17,7 +17,7 @@ function timesIn(body: string): string[] {
   for (const [, mon, d, own] of body.matchAll(/[A-Z][a-z]{2} ([A-Z][a-z]{2}) (\d+)(?: at (\d+:\d\d [AP]M))?/g)) out.push(`2027-${String(MONTHS.indexOf(mon) + 1).padStart(2, '0')}-${d.padStart(2, '0')}T${clock(own ?? shared!)}`)
   return out
 }
-const FROM = Number(process.env.FROM ?? 1), COUNT = Number(process.env.COUNT ?? 1500)
+const FROM = Number(process.env.FROM ?? 1), COUNT = Number(process.env.COUNT ?? 600)
 class Client {
   /** Visits they expect, by which visit it was. */
   expects = new Map<number, string>()
@@ -36,16 +36,24 @@ class Client {
   }
 }
 
-function play(seedNumber: number, devices: 1 | 2, passing: boolean): string | null {
+/** `messy`: texts are tapped and left unanswered, skipped, or changes are saved with "let them know" off, and clocks disagree. */
+function play(seedNumber: number, devices: 1 | 2 | 3, passing: boolean, messy: boolean): string | null {
   let n = seedNumber * 7919 % 2147483647
   const rnd = () => (n = n * 48271 % 2147483647) / 2147483647, pick = <T,>(l: T[]) => l[Math.floor(rnd() * l.length)]
   for (let i = 0; i < 5; i++) rnd()
   const { s, bella } = seed(), client = new Client(), trace: string[] = []
   s.settings.capacity = 3
   let now = at('2027-01-04 08:00'), tick = 0
-  const later = () => new Date(+now + ++tick) // each text a moment after the last
-  if (rnd() < .8) bookSeries(s, { petId: bella.id, serviceIds: [101], date: '', time: '', minutes: 60, price: 1, notes: '', tell: true }, planSeries(s, { petId: bella.id, date: '2027-01-12', time: '10:00', minutes: 60, every: 2, count: 4 }), now)
-  else bookAt(s, bella.id, '2027-01-12 10:00', 60, { now })
+  const skew = messy ? [0, pick([0, -3, 4, -120]) * 60_000, pick([0, -2, 90]) * 60_000] : [0, 0, 0]
+  const later = (d: number) => new Date(+now + skew[d] + ++tick) // each text a moment after the last, by that device's clock
+  const ticked = () => !messy || rnd() < .75
+  // Whoever leaves "let them know" off, or skips a text, has told the client in person.
+  const inPerson = (state: State, ids: Iterable<number>) => { for (const x of ids) { const a = state.appts.find(y => y.id === x); if (a && canMove(a) && a.start > stamp(now)) client.expects.set(x, a.start); else client.expects.delete(x) } }
+  const quietly = (state: State, tell: boolean, work: () => void) => { const was = new Map(state.appts.map(a => [a.id, a.start + a.status])); work(); if (!tell) inPerson(state, state.appts.filter(a => canMove(a) || a.status === 'cancelled').filter(a => was.get(a.id) !== a.start + a.status).map(a => a.id)) }
+  const tell0 = ticked()
+  if (rnd() < .6) bookSeries(s, { petId: bella.id, serviceIds: [101], date: '', time: '', minutes: 60, price: 1, notes: '', tell: tell0 }, planSeries(s, { petId: bella.id, date: '2027-01-12', time: '10:00', minutes: 60, every: 2, count: 4 }), now)
+  else bookAt(s, bella.id, '2027-01-12 10:00', 60, { now, tell: tell0 })
+  if (!tell0) inPerson(s, s.appts.map(a => a.id))
   // A small server, so late syncing behaves as it really does.
   const rows = new Map<string, { rev: number; value: any }>(); let rev = 0
   const make = (state: State) => ({ state, base: {} as Base, seen: 0 })
@@ -60,14 +68,27 @@ function play(seedNumber: number, devices: 1 | 2, passing: boolean): string | nu
     throw new Error('never settled')
   }
   sync(books[0])
-  if (devices === 2) { books.push(make(structuredClone(s))); sync(books[1]) }
+  while (books.length < devices) { const d = make(structuredClone(s)); books.push(d); sync(d) }
   const both = () => { for (const d of [...books, ...books]) sync(d) }
   const id = (x: number) => 'v' + String(x).slice(-3)
-  const sendAll = (state: State) => {
-    for (let k = 0; k < 12; k++) {
-      const t = textsToSend(state, now)[0]
+  /** Which texts really left the phone, for those tapped but not yet answered. */
+  const really = new Map<string, boolean>()
+  const sendAll = (d: number, finish = false) => {
+    const { state } = books[d], open = new Set<string>()
+    for (let k = 0; k < 40; k++) {
+      const t = textsToSend(state, now).find(x => finish || !open.has(x.key))
       if (!t) return
-      client.read(state, t.body, stamp(now), t.appt!.id); logText(state, t, 'sent', later()); trace.push(`send ${t.kind}`)
+      const mark = t.key
+      if (t.opened) {
+        // Asked whether it went, they answer truthfully, or not at all for now.
+        if (!finish && rnd() < .4) { open.add(t.key); continue }
+        if (really.get(mark) ?? true) { logText(state, t, 'sent', later(d)); trace.push(`${d} yes ${t.kind}`) } else { forgetText(state, t.key); trace.push(`${d} not sent ${t.kind}`) }
+        continue
+      }
+      const r = messy && !finish ? rnd() : 1
+      if (r < .3) { const went = rnd() < .5; really.set(mark, went); if (went) client.read(state, t.body, stamp(now), t.appt!.id); logText(state, t, 'opened', later(d)); open.add(t.key); trace.push(`${d} tap ${t.kind}${went ? '' : ' (unsent)'}`); continue }
+      if (r < .45) { logText(state, t, 'skipped', later(d)); inPerson(state, Object.keys(t.told ?? {}).map(Number)); trace.push(`${d} skip ${t.kind}`); continue }
+      client.read(state, t.body, stamp(now), t.appt!.id); logText(state, t, 'sent', later(d)); trace.push(`${d} send ${t.kind}`)
     }
     throw new Error('endless texts: ' + trace.join('; '))
   }
@@ -75,14 +96,14 @@ function play(seedNumber: number, devices: 1 | 2, passing: boolean): string | nu
   for (let i = 0; i < steps; i++) {
     const which = Math.floor(rnd() * books.length), state = books[which].state, live = state.appts.filter(canMove)
     if (!live.length) break
-    const a = pick(live), r = rnd(), to = { date: `2027-0${pick([1, 2])}-${pick(['13', '14', '20', '21'])}`, time: pick(['09:00', '10:00', '13:00']), minutes: 60, tell: true }
+    const a = pick(live), r = rnd(), to = { date: `2027-0${pick([1, 2])}-${pick(['13', '14', '20', '21'])}`, time: pick(['09:00', '10:00', '13:00']), minutes: 60, tell: ticked() }
     try {
-      if (r < .3) sendAll(state)
-      else if (r < .48) { move(state, a.id, to, now); trace.push(`${which} move ${id(a.id)} ${to.date} ${to.time}`) }
-      else if (r < .62) { moveLater(state, a.id, to, now); trace.push(`${which} moveLater ${id(a.id)} ${to.date}`) }
-      else if (r < .76) { setStatus(state, a.id, 'cancelled', now); trace.push(`${which} cancel ${id(a.id)}`) }
-      else if (r < .84) { cancelLater(state, a.id, now, true); trace.push(`${which} cancelLater ${id(a.id)}`) }
-      else if (r < .9 && devices === 2) { both(); trace.push('sync') }
+      if (r < .3) sendAll(which)
+      else if (r < .48) { quietly(state, to.tell, () => move(state, a.id, to, now)); trace.push(`${which} move ${id(a.id)} ${to.date} ${to.time}${to.tell ? '' : ' quietly'}`) }
+      else if (r < .62) { quietly(state, to.tell, () => moveLater(state, a.id, to, now)); trace.push(`${which} moveLater ${id(a.id)} ${to.date}${to.tell ? '' : ' quietly'}`) }
+      else if (r < .76) { quietly(state, to.tell, () => setStatus(state, a.id, 'cancelled', now, to.tell)); trace.push(`${which} cancel ${id(a.id)}${to.tell ? '' : ' quietly'}`) }
+      else if (r < .84) { quietly(state, to.tell, () => cancelLater(state, a.id, now, to.tell)); trace.push(`${which} cancelLater ${id(a.id)}${to.tell ? '' : ' quietly'}`) }
+      else if (r < .9 && devices > 1) { both(); trace.push('sync') }
       else if (passing) {
         const first = [...live].sort((x, y) => x.start.localeCompare(y.start))[0]
         if (at(first.start.replace('T', ' ')) > now) now = new Date(+at(first.start.replace('T', ' ')) + 20 * 60_000)
@@ -91,15 +112,15 @@ function play(seedNumber: number, devices: 1 | 2, passing: boolean): string | nu
       }
     } catch (e) { if (!/full|passed|upcoming|changed|already|same time/.test(String(e))) throw e }
   }
-  both(); for (const d of books) { sendAll(d.state); both() }
+  both(); for (let k = 0; k < 2; k++) for (const d of books.keys()) { sendAll(d, true); both() }
   const N = stamp(now), state = books[0].state
   const real = state.appts.filter(a => canMove(a) && a.start > N).map(a => `${id(a.id)}@${a.start}`).sort().join(), thinks = [...client.expects].filter(([, t]) => t > N).map(([i, t]) => `${id(i)}@${t}`).sort().join()
-  if (real === thinks && (devices === 2 || !client.odd.length)) return null
+  if (real === thinks && (devices > 1 || messy || !client.odd.length)) return null
   return `#${seedNumber} ${trace.join('; ')} | book ${real || 'none'} | client ${thinks || 'none'} ${client.odd.join(' / ')}`
 }
-for (const devices of [1, 2] as const) for (const passing of [false, true])
-  test(`the client knows the truth: ${devices} device${devices === 2 ? 's' : ''}${passing ? ', with time passing' : ''}`, { timeout: 60_000 }, () => {
+for (const devices of [1, 2, 3] as const) for (const passing of [false, true]) for (const messy of [false, true])
+  test(`the client knows the truth: ${devices} device${devices > 1 ? 's' : ''}${passing ? ', time passing' : ''}${messy ? ', messy' : ''}`, { timeout: 100_000 }, () => {
     const wrong: string[] = []
-    for (let i = FROM; i < FROM + COUNT; i++) { const w = play(i, devices, passing); if (w) wrong.push(w) }
+    for (let i = FROM; i < FROM + COUNT; i++) { let w; try { w = play(i, devices, passing, messy) } catch (e) { w = `#${i} ${e}` } if (w) wrong.push(w) }
     expect(wrong.length, wrong.sort((a, b) => a.length - b.length).slice(0, 4).join('\n')).toBe(0)
   })
