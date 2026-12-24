@@ -101,7 +101,7 @@ console.log('clearing sample data: the real client stays')
 // 4a4. The computer leaves, books a visit on its own, and comes back
 await visit(b, '#/settings/devices'); await tap(b, 'Stop syncing this device'); await b.locator('.confirm').getByRole('button', { name: 'Stop syncing' }).click(); await see(b, 'Only this device')
 await visit(b, '#/client/new'); await b.getByLabel('First name').fill('Away'); await b.getByLabel('Mobile phone').fill('5555550121'); await tap(b, 'Save and add their pet'); await see(b, 'New pet')
-await visit(b, '#/settings/devices'); await tap(b, 'Join my shop'); await see(b, 'changes made here since then are added'); await b.getByLabel('Shop password').fill('three random words'); await b.getByRole('button', { name: 'Join my shop' }).last().click(); await see(b, 'Connected')
+await visit(b, '#/settings/devices'); await tap(b, 'Join my shop'); await see(b, 'since then is added to it'); await b.getByLabel('Shop password').fill('three random words'); await b.getByRole('button', { name: 'Join my shop' }).last().click(); await see(b, 'Connected')
 await visit(a, '#/clients'); await a.evaluate(() => dispatchEvent(new Event('online'))); await see(a, 'Away'); await visit(b, '#/clients'); await see(b, 'Dana'); await see(b, 'Away')
 console.log('leaving and coming back: changes kept')
 

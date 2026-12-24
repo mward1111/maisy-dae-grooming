@@ -59,6 +59,7 @@ describe('when each text is offered', () => {
   })
   test('moved: the old text is gone, a new one names the new time, every time', () => {
     const { s, a } = ready()
+    send(s, '2027-01-04 10:01')
     for (const time of ['15:00', '14:00', '15:00']) {
       move(s, a.id, { date: '2027-01-12', time, minutes: 60, tell: true }, NOW)
       expect(kinds(s, '2027-01-04 11:00')).toEqual(['moved'])

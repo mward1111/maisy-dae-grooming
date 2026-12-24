@@ -83,29 +83,15 @@ export function move(s: State, id: number, i: { date: string; time: string; minu
   if (!canMove(a)) throw new Problem('Only an upcoming appointment can be moved.')
   const start = checkTime(s, { ...i, petId: a.petId }, now, id)
   a.minutes = i.minutes
-  if (start !== a.start) {
-    const waiting = unsentList(s, a)
-    Object.assign(a, { start, status: 'unconfirmed', moves: a.moves + 1, timeSetAt: stamp(now) })
-    // A list of visits that hasn't been sent yet will show the new time by itself.
-    if (!waiting) { a.tell = i.tell; delete a.list } else if (waiting !== a) a.tell = false
-  }
+  if (start !== a.start) Object.assign(a, { start, status: 'unconfirmed', moves: a.moves + 1, timeSetAt: stamp(now), tell: i.tell })
   return a
 }
 
 export function setStatus(s: State, id: number, to: Status, _now: Date, tell = true): Appt {
   const a = getAppt(s, id)
   if (!canChange(a.status, to)) throw new Problem('This appointment has already changed. Check its status and try again.')
-  return changeStatus(s, a, to, tell)
-}
-export function changeStatus(s: State, a: Appt, to: Status, tell: boolean): Appt {
-  const waiting = to === 'cancelled' ? unsentList(s, a) : null
   a.status = to
-  if (to !== 'cancelled') return a
-  a.tell = tell && !waiting
-  delete a.list
-  // The client hasn't been sent the list yet, so another visit takes over sending it, without this one.
-  const next = waiting === a && seriesOf(s, a).find(canMove)
-  if (next) { next.tell = true; if (seriesOf(s, a).filter(canMove).length > 1) next.list = true }
+  if (to === 'cancelled') a.tell = tell
   return a
 }
 
@@ -114,9 +100,7 @@ export const seriesOf = (s: State, a: Appt) =>
   a.series ? s.appts.filter(x => x.series === a.series && x.status !== 'cancelled').sort((x, y) => x.start.localeCompare(y.start)) : [a]
 /** This visit and the ones after it that can still change. */
 export const laterIn = (s: State, a: Appt) => seriesOf(s, a).filter(x => canMove(x) && x.start >= a.start)
-/** The visit holding a list of dates that hasn't been sent to the client yet. */
-export const unsentList = (s: State, a: Appt) =>
-  a.series ? seriesOf(s, a).find(x => x.list && x.tell && canMove(x) && !s.texts.some(t => t.key === `series:${x.id}:${x.moves}`)) ?? null : null
+
 
 export function openTimes(s: State, i: { petId: number; date: string; minutes: number; ignoreId?: number }, now: Date): string[] {
   const { openTime, closeTime, closedDays } = s.settings

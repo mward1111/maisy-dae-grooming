@@ -35,14 +35,18 @@ export interface Appt {
   tell: boolean
   /** Shared by the visits of one repeating booking. */
   series?: number
-  /** This visit's text speaks for the whole repeating booking. */
-  list?: boolean
 }
 /** 'opened' means the messages app was opened, but nobody has said whether the text went. */
 export type Outcome = 'opened' | 'sent' | 'skipped'
 export interface TextLog {
   key: string; kind: Kind; clientId: number; petId: number; apptId?: number
   body: string; at: string; outcome: Outcome
+  /** What the client was told: each visit's start, or null for "it's off". Older records don't have it. */
+  told?: Record<string, string | null>
+  /** For visits that are off: the time the text named. */
+  named?: Record<string, string>
+  /** Settles the order of texts within one minute. */
+  ms?: number
 }
 export interface Settings {
   shopName: string; openTime: string; closeTime: string; closedDays: number[]
@@ -57,7 +61,7 @@ export interface Settings {
   zone: string | null
 }
 /** Raise this, and teach `upgrade` the old shape, whenever saved data changes shape. */
-export const VERSION = 2
+export const VERSION = 3
 export interface State {
   version: typeof VERSION; ready: boolean; sample: boolean
   settings: Settings; clients: Client[]; pets: Pet[]; services: Service[]; appts: Appt[]; texts: TextLog[]
@@ -75,7 +79,7 @@ export const WORDING: Record<Kind, string> = {
   ready: 'Hi {client}, {pet} is all done and ready for pickup at {shop}!',
   rebook: 'Hi {client}, {pet} is due for a groom at {shop}. Text back and we will find a time.',
   series: "Hi {client}, here are {pet}'s visits at {shop}: {dates}. Need to change one? Just text back.",
-  stopped: "Hi {client}, {pet}'s visits at {shop} from {date} on are cancelled. Text back to rebook.",
+  stopped: "Hi {client}, these visits for {pet} at {shop} are cancelled: {dates}. Text back to rebook.",
 }
 export const wordingOf = (s: State, kind: Kind) => s.settings.wording[kind] ?? WORDING[kind]
 /** The kinds every version has known. Filling in newer ones would look like an edit made on this device. */

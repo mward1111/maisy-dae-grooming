@@ -80,5 +80,9 @@ Requested by the shop. Booking can repeat every 1 to 52 weeks, starting from the
 - Every date is shown before booking. Any can be changed or skipped, and ones that don't fit must be. All are booked, or none.
 - Each visit is a normal appointment with its own price, status, reminders and calendar entry, linked by a shared `series` number.
 - Moving or cancelling asks "just this visit" or "this and all later ones". Later visits move by the same number of days to the same time; ones that don't fit stay put and are named.
-- The client gets one text listing the dates. If visits change before it is sent, the list shows the change and no other text is needed.
+- The client gets one text listing the dates.
+- **What to text is worked out, not remembered.** Each text records what it told the client: every visit's time, or that it's off. The app compares the latest of those with the book and offers a text whenever they differ. It doesn't matter which device made a change, or in what order. `test/belief.test.ts` checks this with a pretend client who reads the texts.
+- With several visits still ahead, any news goes as the full list, because "Bella's appointment is now…" wouldn't say which.
+- A cancellation is offered even if no text ever went out, since the client may have been told in person.
+- Coming back to a shop never deletes anything there. What was deleted while away comes back.
 - Prices don't change on visits already booked **(my call)**.

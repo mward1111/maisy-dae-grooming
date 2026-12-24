@@ -1,4 +1,4 @@
-import { newId, type State } from './state'
+import { newId, type Pet, type State } from './state'
 
 /** Each saved thing travels on its own, under a key such as 'pet:123'. A null value means deleted. */
 export interface Incoming { k: string; rev: number; value: any }
@@ -47,7 +47,7 @@ function merge(was: any, mine: any, theirs: any): any {
 export const keepOthers = <T extends object>(opened: Partial<T>, edited: Partial<T>, now: T): T => merge(opened, { ...opened, ...edited }, now)
 
 /** An appointment's time and status belong together, or confirming the old time would confirm a new one. */
-const TIME = ['start', 'minutes', 'status', 'moves', 'timeSetAt', 'tell', 'list'], MONEY = ['price', 'tax']
+const TIME = ['start', 'minutes', 'status', 'moves', 'timeSetAt', 'tell'], MONEY = ['price', 'tax']
 const RANK: Record<string, number> = { cancelled: -1, unconfirmed: 0, confirmed: 1, no_show: 2, checked_in: 3, ready: 4, done: 5 }
 function mergeAppt(was: any, mine: any, theirs: any) {
   const out = merge(was, mine, theirs), take = (from: any, fields: string[]) => { for (const f of fields) out[f] = from[f] }
@@ -68,7 +68,9 @@ function mergeAppt(was: any, mine: any, theirs: any) {
 
 /** Adds the clients, pets and visits of another book that this one lacks, with their text history. Nothing here is changed or removed. */
 export function addFrom(s: State, old: State): { clients: number; pets: number; visits: number } {
-  const added = { clients: 0, pets: 0, visits: 0 }, haveText = new Set(s.texts.map(t => t.key))
+  const added = { clients: 0, pets: 0, visits: 0 }, haveText = new Set(s.texts.map(t => t.key)), here = new Map(s.appts.map(a => [a.id, a]))
+  // Where each old pet, visit and repeating booking ended up.
+  const pets = new Map<number, Pet>(), visits = new Map<number, number>(), series = new Map<number, number>()
   for (const c of old.clients) {
     let mine = s.clients.find(x => x.phone === c.phone)
     if (!mine) { mine = { ...structuredClone(c), id: newId() }; s.clients.push(mine); added.clients++ }
@@ -79,26 +81,41 @@ export function addFrom(s: State, old: State): { clients: number; pets: number; 
         pet = { ...rest, id: newId(), clientId: mine.id, ...(usual?.serviceIds.every(i => s.services.some(x => x.id === i)) && { usual }) }
         s.pets.push(pet); added.pets++
       }
-      const text = (t: State['texts'][number], from: number, to: number, apptId?: number) => {
-        const key = t.key.replace(`:${from}`, `:${to}`)
-        if (haveText.has(key)) return
-        haveText.add(key)
-        s.texts.push({ ...structuredClone(t), key, clientId: mine.id, petId: pet.id, ...(apptId && { apptId }) })
-      }
-      const starts = new Set(s.appts.filter(a => a.petId === pet.id).map(a => a.start))
-      for (const a of old.appts.filter(a => a.petId === p.id && !starts.has(a.start))) {
+      pets.set(p.id, pet)
+      const starts = new Map(s.appts.filter(a => a.petId === pet.id).map(a => [a.start, a.id]))
+      for (const a of old.appts.filter(a => a.petId === p.id)) {
+        // The same visit, perhaps moved or cancelled here since: this book's version is the right one.
+        const same = pet.id === p.id && here.get(a.id)?.petId === pet.id ? a.id : starts.get(a.start)
+        if (same !== undefined) { visits.set(a.id, same); continue }
         const id = newId()
-        s.appts.push({ ...structuredClone(a), id, petId: pet.id }); added.visits++
-        for (const t of old.texts.filter(t => t.apptId === a.id)) text(t, a.id, id, id)
+        visits.set(a.id, id)
+        if (a.series && !series.has(a.series)) series.set(a.series, newId())
+        s.appts.push({ ...structuredClone(a), id, petId: pet.id, ...(a.series && { series: series.get(a.series) }) }); added.visits++
       }
-      for (const t of old.texts.filter(t => t.kind === 'rebook' && t.petId === p.id)) text(t, p.id, pet.id)
     }
+  }
+  for (const t of old.texts) {
+    const pet = pets.get(t.petId), apptId = t.apptId && visits.get(t.apptId)
+    if (!pet || (t.apptId && !apptId)) continue
+    const from = t.kind === 'rebook' ? t.petId : t.apptId, to = t.kind === 'rebook' ? pet.id : apptId
+    const key = t.kind === 'series' || t.kind === 'stopped' ? t.key : t.key.replace(`:${from}`, `:${to}`)
+    if (haveText.has(key)) continue
+    haveText.add(key)
+    const told = t.told && Object.fromEntries(Object.entries(t.told).flatMap(([id, v]) => visits.has(Number(id)) ? [[visits.get(Number(id))!, v]] : []))
+    const named = t.named && Object.fromEntries(Object.entries(t.named).flatMap(([id, v]) => visits.has(Number(id)) ? [[visits.get(Number(id))!, v]] : []))
+    s.texts.push({ ...structuredClone(t), key, clientId: pet.clientId, petId: pet.id, ...(apptId && { apptId }), ...(told && { told }), ...(named && { named }) })
   }
   return added
 }
 
 /** What was sent without hearing back, by record. The server may or may not have it. */
 export type Unanswered = Record<string, any[]>
+
+/** Puts back what is missing here but was in the shop when last synced. Used on returning, when nobody can say if a deletion was meant for everyone. */
+export function restoreMissing(s: State, base: Base) {
+  const now = toRecords(s)
+  for (const kind of Object.keys(LISTS) as Kind[]) for (const k in base) if (k.startsWith(kind + ':') && !now.has(k)) (s as any)[LISTS[kind]].push(structuredClone(base[k].value))
+}
 
 /** Brings the server's news into `s` and `base`. With `takeTheirs`, this device's own version doesn't count. */
 export function mergeIn(s: State, base: Base, incoming: Incoming[], takeTheirs = false, unanswered: Unanswered = {}) {
@@ -110,7 +127,9 @@ export function mergeIn(s: State, base: Base, incoming: Incoming[], takeTheirs =
     const hadIt = !!base[k] || ours
     if (k.startsWith('text:') && !takeTheirs) {
       // A text that went out stays recorded, whatever the other device thought.
-      if (value?.outcome === 'sent') { now.set(k, structuredClone(value)); base[k] = { rev, value }; continue }
+      // If both devices sent it, the later one is the client's latest news.
+      const mineLater = mine?.outcome === 'sent' && value?.outcome === 'sent' && (mine.at > value.at || (mine.at === value.at && (mine.ms ?? 0) > (value.ms ?? 0)))
+      if (value?.outcome === 'sent') { if (!mineLater) now.set(k, structuredClone(value)); base[k] = { rev, value }; continue }
       if (mine?.outcome === 'sent' && was?.outcome !== 'sent') { if (value) base[k] = { rev, value }; else delete base[k]; continue }
     }
     if (value === null) { if (!ours) now.delete(k); delete base[k]; continue }

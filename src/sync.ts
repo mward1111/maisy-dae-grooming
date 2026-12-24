@@ -1,7 +1,7 @@
 import { fromPassword, open, randomB64, seal, sha256 } from './crypto'
 import { alertsFor } from './logic/alerts'
 import { calendarFeed } from './logic/feed'
-import { changes, mergeIn, type Incoming, type Unanswered } from './logic/merge'
+import { changes, mergeIn, restoreMissing, type Incoming, type Unanswered } from './logic/merge'
 import { emptyState, Problem, VERSION, type State } from './logic/state'
 import { clearSample } from './logic/sample'
 import { dateOf, deviceZone, stamp } from './logic/time'
@@ -157,7 +157,7 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
     if (next && !feed) await call(`/calendar/${await feedId(next.key)}`, 'DELETE', undefined, c)
     // Every device shuts off a link it knew that is no longer in use, until the server confirms.
     const id = feed && await feedId(feed.key), was = await store.get<string>('calendar-id')
-    if (was && was !== id) await call(`/calendar/${was}`, 'DELETE', undefined, c)
+    if (was && was !== id && was !== (next && await feedId(next.key))) await call(`/calendar/${was}`, 'DELETE', undefined, c)
     if (was !== (id ?? undefined)) await store.set('calendar-id', id ?? undefined)
     if (feed) try { await sendFeed(c, feed.key, feed.people, s); broken = false } catch (e) {
       if (!(e instanceof Refused) || e.code !== 410) throw e
@@ -241,7 +241,10 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
       const c = { server, token, key }
       // Coming back to the same shop: this device's changes since then are merged in, like any others.
       const last = conn ?? await store.get<Conn>('left')
-      if (last?.key === key && await store.getSync()) { await connect(c, true); await run(); return }
+      if (last?.key === key && await store.getSync()) {
+        await store.merge((s, sync) => restoreMissing(s, sync.records))
+        await connect(c, true); await run(); return
+      }
       // Setup was interrupted before anything was sent: this device carries on with its own book.
       const first = await call('/sync', 'POST', { version: VERSION, since: 0, changes: [], max: 0 }, c)
       if (!first.records.length) {
@@ -292,9 +295,10 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
       feedDone = null
       await store.set('calendar-next', { key, people })
       await sendFeed(conn!, key, people, { ...store.state, settings: { ...store.state.settings, zone } })
-      await store.set('calendar-id', await feedId(key))
       broken = false
+      // Settings first: a sync between the two must never see the new link as one to shut off.
       await store.update(s => { s.settings.calendar = { key, people }; s.settings.zone = zone })
+      await store.set('calendar-id', await feedId(key))
       await store.set('calendar-next', undefined)
       await run()
     }),

@@ -89,7 +89,7 @@ describe('changing', () => {
     const { s, bella } = seed(), list = make(s, bella.id); logText(s, texts(s)[0], 'sent', NOW)
     move(s, list[1].id, { date: '2027-02-24', time: '11:00', minutes: 60, tell: true }, NOW); setStatus(s, list[2].id, 'cancelled', NOW)
     expect(starts(s)).toEqual(['2027-01-12T10:00', '2027-02-24T11:00', '2027-05-18T10:00'])
-    expect(texts(s).map(t => t.kind).sort()).toEqual(['cancelled', 'moved'])
+    expect(texts(s).map(t => t.body)).toEqual(["Hi Dana, Bella's appointment at Paws on Tue Apr 6 at 10:00 AM is cancelled. Text back to rebook.", "Hi Dana, here are Bella's visits at Paws: Tue Jan 12 at 10:00 AM, Wed Feb 24 at 11:00 AM and Tue May 18 at 10:00 AM. Need to change one? Just text back."])
   })
   test('this and all later ones move by the same days, with one text', () => {
     const { s, bella, max } = seed(), list = make(s, bella.id); logText(s, texts(s)[0], 'sent', NOW)
@@ -113,17 +113,41 @@ describe('changing', () => {
     expect(laterIn(s, list[1])).toHaveLength(3)
     expect(cancelLater(s, list[1].id, NOW, true)).toBe(3)
     expect(starts(s)).toEqual(['2027-01-12T10:00'])
-    expect(texts(s).map(t => t.body)).toEqual(["Hi Dana, Bella's visits at Paws from Tue Feb 23 on are cancelled. Text back to rebook."])
+    expect(texts(s).map(t => t.body)).toEqual(["Hi Dana, these visits for Bella at Paws are cancelled: Tue Feb 23, Tue Apr 6 and Tue May 18, all at 10:00 AM. Text back to rebook."])
   })
-  test('cancelling everything before the client heard about it needs no text', () => {
-    const { s, bella } = seed(), list = make(s, bella.id); cancelLater(s, list[0].id, NOW, true); expect(texts(s)).toEqual([])
+  test('cancelling everything before any text went: still offered, in case they were told in person', () => {
+    const { s, bella } = seed(), list = make(s, bella.id); cancelLater(s, list[0].id, NOW, true); expect(texts(s).map(t => t.kind)).toEqual(['stopped'])
   })
 })
 test('works with the calendar, syncing, and data from the version before', () => {
   const { s, bella } = seed(), [a, b] = make(s, bella.id)
   expect(calendarFeed(s, NOW, false).match(/BEGIN:VEVENT/g)).toHaveLength(4)
   const k = `appt:${a.id}`, base: Base = { [k]: { rev: 1, value: structuredClone(a) } }, theirs = { ...structuredClone(a), status: 'confirmed' as const }
-  mergeIn(s, base, [{ k, rev: 2, value: theirs }]); expect(s.appts.find(x => x.id === a.id)).toMatchObject({ status: 'confirmed', series: b.series, list: true })
+  mergeIn(s, base, [{ k, rev: 2, value: theirs }]); expect(s.appts.find(x => x.id === a.id)).toMatchObject({ status: 'confirmed', series: b.series })
   const before = structuredClone(s) as any; delete before.settings.wording.series; delete before.settings.wording.stopped
   expect(upgrade(before).settings.wording).toEqual(before.settings.wording)
+})
+
+describe('from the audit', () => {
+  const sendAll = (s: State, now = NOW) => { for (let i = 0; i < 9 && texts(s, now).length; i++) logText(s, texts(s, now)[0], 'sent', now) }
+  test('the first visit is checked in before the list is sent: the later dates still go', () => {
+    const { s, bella } = seed(); bookSeries(s, { petId: bella.id, serviceIds: [101], date: '', time: '', minutes: 60, price: 1, notes: '', tell: true }, plan(s, bella.id, { date: '2027-01-04', count: 3 }), NOW)
+    setStatus(s, s.appts[0].id, 'checked_in', NOW)
+    expect(texts(s)[0].body).toContain('visits at Paws: Mon Feb 15 and Mon Mar 29, all at 10:00 AM')
+  })
+  test('cancelling from a missed visit tells the client about the later ones', () => {
+    const { s, bella } = seed(), list = make(s, bella.id); sendAll(s)
+    const late = at('2027-01-12 10:20'); cancelLater(s, list[0].id, late, true)
+    expect(texts(s, late).map(t => t.body)).toEqual([expect.stringContaining('are cancelled: Tue Feb 23, Tue Apr 6 and Tue May 18')])
+  })
+  test('cancelled at a time the client was never told of: the text names the one they know', () => {
+    const { s, bella } = seed(), a = bookAt(s, bella.id, '2027-01-12 14:00'); sendAll(s)
+    move(s, a.id, { date: '2027-01-13', time: '09:00', minutes: 60, tell: true }, NOW); setStatus(s, a.id, 'cancelled', NOW)
+    expect(texts(s).map(t => t.body)).toEqual([expect.stringContaining('on Tue Jan 12 at 2:00 PM is cancelled')])
+  })
+  test('two visits on one day are not moved onto each other', () => {
+    const { s, bella } = seed(), p = plan(s, bella.id, { count: 3 }); p[1] = { ...p[0], time: '15:00' }
+    const list = bookSeries(s, { petId: bella.id, serviceIds: [101], date: '', time: '', minutes: 60, price: 1, notes: '', tell: true }, p, NOW)
+    expect(planMove(s, list[0].id, { date: '2027-01-13', time: '09:00', minutes: 60 }, NOW).filter(v => v.problem)).toHaveLength(1)
+  })
 })

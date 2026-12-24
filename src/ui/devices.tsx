@@ -24,7 +24,7 @@ export function JoinForm() {
     <Field secret label="Shop password" type={f.show ? 'text' : 'password'} value={f.password} onText={v => set({ ...f, password: v })} />
     <Check label="Show password" checked={f.show} onCheck={v => set({ ...f, show: v })} />
     <Field label="Name for this device" value={f.name} onText={v => set({ ...f, name: v })} />
-    {back ? <p class="banner">If this is the shop this device was in before, changes made here since then are added to it.</p> : mine > 0 && <p class="banner">This device's {mine === 1 ? 'client' : `${mine} clients`} will be replaced by your shop's. They're kept in Settings, Backup, where you can add them to the shop.</p>}
+    {back ? <p class="banner">If this is the shop this device was in before, what you added or changed here since then is added to it. Anything you deleted here comes back.</p> : mine > 0 && <p class="banner">This device's {mine === 1 ? 'client' : `${mine} clients`} will be replaced by your shop's. They're kept in Settings, Backup, where you can add them to the shop.</p>}
     <Btn kind="main" class="wide" run={() => attempt(async () => { await sync.join(f.password, f.name); refreshPush(store, sync).catch(() => {}); say("Connected. This device has your shop's book."); go('/') })}>Join my shop</Btn>
   </>
 }

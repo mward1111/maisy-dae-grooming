@@ -1,4 +1,4 @@
-import { book, canMove, changeStatus, laterIn, problemAt, unsentList, type BookInput } from './booking'
+import { book, canMove, laterIn, problemAt, setStatus, type BookInput } from './booking'
 import { getAppt, newId, Problem, type Appt, type State } from './state'
 import { addDays, dateLabel, dateOf, daysBetween, stamp, validDate, validTime } from './time'
 export { laterIn, seriesOf } from './booking'
@@ -23,14 +23,13 @@ export function planSeries(s: State, i: { petId: number; date: string; time: str
 export function bookSeries(s: State, input: BookInput, visits: Pick<Visit, 'date' | 'time'>[], now: Date): Appt[] {
   if (!visits.length) throw new Problem('Keep at least one visit.')
   const list = [...visits].sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)).map(({ date, time }, n) => {
-    try { return book(s, { ...input, date, time, tell: input.tell && n === 0, saveUsual: input.saveUsual && n === 0 }, now) } catch (e) {
+    try { return book(s, { ...input, date, time, saveUsual: input.saveUsual && n === 0 }, now) } catch (e) {
       throw e instanceof Problem && visits.length > 1 ? new Problem(`${dateLabel(date)}: ${e.message}`) : e
     }
   })
   if (list.length > 1) {
     const series = newId()
     for (const a of list) a.series = series
-    if (input.tell) list[0].list = true
   }
   return list
 }
@@ -48,7 +47,10 @@ export function planMove(s: State, id: number, to: To, now: Date): (Visit & { id
   for (let again = true; again;) {
     again = false
     for (const x of list) if (moving.has(x.id)) {
-      const problem = problemAt(s, x.petId, `${addDays(dateOf(x.start), days)}T${to.time}`, to.minutes, moving)
+      const date = addDays(dateOf(x.start), days)
+      // All of them land on the same time of day, so two on one day would clash with each other.
+      const twin = list.find(y => y.id < x.id && moving.has(y.id) && dateOf(y.start) === dateOf(x.start))
+      const problem = twin ? 'Two of these visits would be at the same time.' : problemAt(s, x.petId, `${date}T${to.time}`, to.minutes, moving)
       if (problem) { why.set(x.id, problem); moving.delete(x.id); again = true }
     }
   }
@@ -60,22 +62,18 @@ export function moveLater(s: State, id: number, to: To & { tell: boolean }, now:
   if (!canMove(a)) throw new Problem('Only an upcoming appointment can be moved.')
   const plan = planMove(s, id, to, now), own = plan.find(v => v.id === id)!
   if (own.problem) throw new Problem(own.problem)
-  const waiting = unsentList(s, a), left: string[] = [], changed: Appt[] = []
+  const left: string[] = []
   for (const v of plan) {
     const x = getAppt(s, v.id), start = `${v.date}T${v.time}`
     if (v.problem) { left.push(dateOf(x.start)); continue }
     x.minutes = to.minutes
-    if (start !== x.start) { Object.assign(x, { start, status: 'unconfirmed', moves: x.moves + 1, timeSetAt: stamp(now) }); changed.push(x) }
+    if (start !== x.start) Object.assign(x, { start, status: 'unconfirmed', moves: x.moves + 1, timeSetAt: stamp(now), tell: to.tell })
   }
-  // One text covers them all: the list that is still waiting, or a new one.
-  if (changed.length) for (const x of changed) if (x !== waiting) { x.tell = !waiting && to.tell && x === changed[0]; if (x.tell && changed.length > 1) x.list = true; else delete x.list }
   return { moved: plan.length - left.length, left }
 }
 
 export function cancelLater(s: State, id: number, now: Date, tell: boolean): number {
-  const a = getAppt(s, id), list = laterIn(s, a), waiting = unsentList(s, a)
-  for (const x of list) changeStatus(s, x, 'cancelled', false)
-  // Nobody needs to hear that visits they never knew about are off.
-  if (!waiting && list.length) { list[0].tell = tell; if (list.length > 1) list[0].list = true }
+  const list = laterIn(s, getAppt(s, id))
+  for (const x of list) setStatus(s, x.id, 'cancelled', now, tell)
   return list.length
 }

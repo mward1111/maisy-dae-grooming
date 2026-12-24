@@ -176,6 +176,16 @@ test('a device that comes back to its shop brings its changes, whether it left o
     expect(await b.store.asides()).toEqual([]); await mf.dispose(); await start()
   }
 })
+test('nothing done while away can delete the shop\'s clients', async () => {
+  const { a, b } = await pair(); await b.store.keepCopy('2027-01-01')
+  await a.store.update(s => saveClient(s, eve)); await a.sync.run(); await b.sync.run()
+  await b.sync.leave(); await b.store.restoreCopy('2027-01-01')
+  await b.sync.join(PASSWORD, 'iPad'); await a.sync.run()
+  expect(names(a)).toEqual(['Dana', 'Eve', 'Sam']); expect(names(b)).toEqual(['Dana', 'Eve', 'Sam'])
+  await b.sync.leave(); await b.store.update(s => { for (const c of [...s.clients]) deleteClient(s, c.id) })
+  await b.sync.join(PASSWORD, 'iPad'); await a.sync.run()
+  expect(names(a)).toEqual(['Dana', 'Eve', 'Sam']); expect(names(b)).toEqual(['Dana', 'Eve', 'Sam'])
+})
 test('leaving, starting over, then coming back cannot wipe the shop', async () => {
   const { a, b } = await pair()
   await b.sync.leave(); const other = seed().s; other.clients = []; other.pets = []; saveClient(other, eve)
@@ -251,7 +261,7 @@ test('removing a device and changing the password', async () => {
 })
 test('an app that is behind stops syncing instead of damaging newer data', async () => {
   const { a } = await pair(), { token } = await a.store.get('conn')
-  expect((await post('/sync', { version: 3, since: 0, changes: [] }, token)).status).toBe(200)
+  expect((await post('/sync', { version: 4, since: 0, changes: [] }, token)).status).toBe(200)
   await a.sync.run()
   expect(a.sync.status.state).toBe('update')
 })

@@ -74,8 +74,8 @@ test('going back does not ask for texts that were really sent', async () => {
   await store.update(s => { for (const t of textsToSend(s, now)) logText(s, t, 'sent', now) })
   await store.update(s => { move(s, b.id, { date: '2027-01-13', time: '09:00', minutes: 60, tell: true }, now); logText(s, textsToSend(s, now)[0], 'sent', now) })
   await store.restoreCopy('2027-01-09')
-  expect(textsToSend(store.state, now)).toEqual([])
-  // Moving it again needs a new text, even though an undone move was once announced.
+  // One client still expects the move that was undone, so only that one needs a text.
+  expect(textsToSend(store.state, now).map(t => t.body)).toEqual([expect.stringContaining('is now Tue Jan 12 at 4:00 PM')])
   await store.update(s => { move(s, b.id, { date: '2027-01-15', time: '09:00', minutes: 60, tell: true }, now) })
   expect(textsToSend(store.state, now).map(t => t.kind)).toEqual(['moved'])
   expect(a.id).toBeTruthy()
@@ -109,4 +109,24 @@ test('"sent" always wins over "opened" and "not sent"', () => {
 test('an absurd length shows no times instead of breaking the page', () => {
   const { s, bella } = seed()
   for (const minutes of [999999999999999, 601, -5, NaN]) expect(openTimes(s, { petId: bella.id, date: '2027-01-12', minutes }, NOW)).toEqual([])
+})
+test('adding a set-aside book never brings back a visit the shop has moved or cancelled', () => {
+  const { s, bella, max } = seed(), a = bookAt(s, bella.id, '2027-01-12 10:00'), b = bookAt(s, max.id, '2027-01-12 12:00'), old = structuredClone(s)
+  move(s, a.id, { date: '2027-01-14', time: '09:00', minutes: 60, tell: true }, NOW); setStatus(s, b.id, 'cancelled', NOW)
+  expect(addFrom(s, old).visits).toBe(0); expect(s.appts).toHaveLength(2)
+})
+test('cancelled, brought back by going back, then cancelled again: the client hears each time', async () => {
+  const store = await openStore(), x = seed(), a = bookAt(x.s, x.bella.id, '2027-01-12 14:00')
+  const send = () => store.update(s => { for (const t of textsToSend(s, NOW)) logText(s, t, 'sent', NOW) }), kinds = () => textsToSend(store.state, NOW).map(t => t.kind)
+  await store.replace({ state: x.s, photos: {} }); await send(); await store.keepCopy('2027-01-03')
+  await store.update(s => { setStatus(s, a.id, 'cancelled', NOW) }); await send()
+  await store.restoreCopy('2027-01-03'); expect(kinds()).toEqual(['booked']); await send()
+  await store.update(s => { setStatus(s, a.id, 'cancelled', NOW) }); expect(kinds()).toEqual(['cancelled'])
+})
+test('restoring a backup does not ask for texts sent since', async () => {
+  const store = await openStore(), x = seed(); bookAt(x.s, x.bella.id, '2027-01-12 14:00')
+  await store.replace({ state: x.s, photos: {} })
+  await store.update(s => { logText(s, textsToSend(s, NOW)[0], 'sent', NOW) })
+  await store.restore({ state: structuredClone(x.s), photos: {} })
+  expect(textsToSend(store.state, NOW)).toEqual([])
 })

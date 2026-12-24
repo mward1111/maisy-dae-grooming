@@ -145,9 +145,11 @@ export function Backup() {
   const s = useData(), store = useStore(), sync = useSync(), [copies, setCopies] = useState<string[]>([]), [undo, setUndo] = useState(false)
   const [asides, setAsides] = useState<Aside[]>([]), [sizes, setSizes] = useState<Record<string, number>>({})
   useEffect(() => { store.copies().then(async list => { setCopies(list); for (const d of list) { const n = (await store.get<State>('copy:' + d))?.clients.length ?? 0; setSizes(x => ({ ...x, [d]: n })) } }); store.get('undo').then(u => setUndo(!!u)); store.asides().then(setAsides) }, [])
-  const addAside = (a: Aside) => attempt(async () => {
+  const addAside = (a: Aside, i: number) => attempt(async () => {
     for (const [id, data] of Object.entries(a.photos)) await store.savePhoto(id, data)
     const n = await store.update(d => addFrom(d, upgrade(a.state)))
+    const list = (await store.asides()).map((x, k) => k === i ? { ...x, added: true } : x)
+    await store.saveAsides(list); setAsides(list)
     const what = [n.clients && count(n.clients, 'client'), n.pets && count(n.pets, 'pet'), n.visits && count(n.visits, 'visit')].filter(Boolean).join(', ')
     say(what ? `Added ${what}` : 'Your shop already has them all')
   })
@@ -166,7 +168,7 @@ export function Backup() {
     <hr /><RestoreButton />
     {asides.map((a, i) => <section key={a.date + i}><h2>This device's earlier book</h2>
       <p>Before joining your shop on {dateLabel(a.date)}, this device had its own book with {count(a.state.clients.length, 'client')} and {count(a.state.appts.length, 'visit')}. You can add any that your shop doesn't have. Nothing in your shop is changed or removed.</p>
-      <div class="act"><Btn run={() => addAside(a)}>Add them to my shop</Btn><Btn run={() => attempt(() => saveFile(`before-joining-${a.date}.json`, 'application/json', makeBackup(a.state, a.photos, new Date())))}>Save as a file</Btn></div>
+      <div class="act">{a.added ? <p><b>Added to your shop.</b></p> : <Btn run={() => addAside(a, i)}>Add them to my shop</Btn>}<Btn run={() => attempt(() => saveFile(`before-joining-${a.date}.json`, 'application/json', makeBackup(a.state, a.photos, new Date())))}>Save as a file</Btn></div>
       <Confirm label="Remove it" question="Remove this earlier book from this device? Anything you haven't added or saved is lost." yes="Remove it" run={() => removeAside(i)} /></section>)}
     {undo && <><h2>Undo going back</h2><p>Puts things back to how they were just before you last went back to an earlier day or restored a backup.</p>
       <Confirm label="Undo going back" question="Changes made since then are lost." yes="Undo" run={() => attempt(async () => { await store.undoRestore(); say('Undone'); go('/') })} /></>}

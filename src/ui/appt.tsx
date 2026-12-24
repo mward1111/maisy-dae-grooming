@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks'
+import { useId, useState } from 'preact/hooks'
 import { canChange, canMove, doubleBooked, endOf, move, openTimes, setStatus, taxFor, warnings } from '../logic/booking'
 import { dollars, formatPhone, fullName, getAppt, getClient, getPet, parseDollars, Problem, serviceNames, type Appt } from '../logic/state'
 import { addDays, dateLabel, dateOf, lengthLabel, stamp, timeLabel, timeOf } from '../logic/time'
@@ -14,7 +14,7 @@ const BACK: Partial<Record<Appt['status'], [Appt['status'], string]>> = {
 export function ApptPage({ id }: { id: number }) {
   const s = useData(), store = useStore(), now = useNow(), texts = useTexts(now)
   const a = getAppt(s, id), pet = getPet(s, a.petId), client = getClient(s, pet.clientId)
-  const text = a.status === 'ready' ? undefined : texts.find(t => t.appt?.id === a.id)
+  const text = a.status === 'ready' ? undefined : texts.find(t => t.appt?.id === a.id || (t.told && a.id in t.told))
   const set = (to: Appt['status'], tell = true) => attempt(() => store.update(d => setStatus(d, a.id, to, new Date(), tell)))
   const visits = seriesOf(s, a), later = laterIn(s, a), more = later.length > 1 && a.series
   const [scope, setScope] = useState<Scope>('one'), [tell, setTell] = useState(true), [saves, setSaves] = useState(0), back = BACK[a.status]
@@ -66,8 +66,8 @@ function Details({ a, saved }: { a: Appt; saved: () => void }) {
 }
 
 type Scope = 'one' | 'later'
-const ScopePick = ({ n, value, onPick }: { n: number; value: Scope; onPick: (v: Scope) => void }) => <fieldset><legend>Which visits?</legend><div class="chips">
-  {([['one', 'Just this visit'], ['later', n === 2 ? 'This and the later one' : `This and all ${n - 1} later ones`]] as const).map(([v, t]) => <label class="chip" key={v}><input type="radio" name="scope" checked={value === v} onChange={() => onPick(v)} /><span>{t}</span></label>)}</div></fieldset>
+const ScopePick = ({ n, value, onPick }: { n: number; value: Scope; onPick: (v: Scope) => void }) => { const group = useId(); return <fieldset><legend>Which visits?</legend><div class="chips">
+  {([['one', 'Just this visit'], ['later', n === 2 ? 'This and the later one' : `This and all ${n - 1} later ones`]] as const).map(([v, t]) => <label class="chip" key={v}><input type="radio" name={group} checked={value === v} onChange={() => onPick(v)} /><span>{t}</span></label>)}</div></fieldset> }
 
 function Move({ a, now }: { a: Appt; now: Date }) {
   const s = useData(), store = useStore(), client = getClient(s, getPet(s, a.petId).clientId), later = laterIn(s, a), more = !!a.series && later.length > 1

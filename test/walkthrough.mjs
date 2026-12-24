@@ -58,7 +58,7 @@ for (const [name, viewport] of [['phone', { width: 360, height: 780 }], ['comput
   await tap('Tomorrow'); await tap('Book Bella'); await see('Booked Bella, Wed Jan 13'); await check()
 
   // Move, then cancel quietly
-  await p.getByText('Move or change length').click(); await p.getByLabel('Or type a time').fill('13:00'); await check(); await tap('Save new time'); await see("Bella's appointment at Maisy Dae Grooming is now Wed Jan 13 at 1:00 PM")
+  await p.getByText('Move or change length').click(); await p.getByLabel('Or type a time').fill('13:00'); await check(); await tap('Save new time'); await see("Bella is booked at Maisy Dae Grooming on Wed Jan 13 at 1:00 PM")
   await tap('Cancel appointment'); await p.getByText('Then let Dana know').click(); await check(); await p.locator('.confirm').getByRole('button', { name: 'Cancel appointment' }).click(); await p.locator('.tag.cancelled').waitFor()
   assert.equal(await p.locator('.count').count(), 0)
 

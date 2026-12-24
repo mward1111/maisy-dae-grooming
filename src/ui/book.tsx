@@ -28,20 +28,21 @@ export function Book({ q }: { q: URLSearchParams }) {
   })
   const [find, setFind] = useState(''), [edits, setEdits] = useState<Record<number, { date?: string; time?: string; skip?: boolean }>>({}), [open, setOpen] = useState<number>()
   const pet = petIn(s, f.petId), client = pet && getClient(s, pet.clientId)
-  const choose = (p: Pet | undefined) => { const ids = usualServices(s, p); set({ ...f, petId: p?.id ?? 0, ids, ...guess(p, ids), tax: null, every: String(p?.rebookWeeks ?? 6) }) }
+  const choose = (p: Pet | undefined) => { setEdits({}); setOpen(undefined); const ids = usualServices(s, p); set({ ...f, petId: p?.id ?? 0, ids, ...guess(p, ids), tax: null, every: String(p?.rebookWeeks ?? 6) }) }
   const toggle = (id: number) => { const ids = f.ids.includes(id) ? f.ids.filter(x => x !== id) : [...f.ids, id]; set({ ...f, ids, ...guess(pet, ids), tax: null }) }
   const cents = parseDollars(f.price), { taxRate } = s.settings
   const autoTax = pet && cents !== null ? taxFor(s, cents, f.ids, pet.size) : 0, tax = f.tax ?? dollars(autoTax).slice(1), taxCents = parseDollars(tax)
   const minutes = Number(f.minutes), times = pet && minutes ? openTimes(s, { petId: pet.id, date: f.date, minutes }, now) : []
 
   const every = f.every.trim() ? Number(f.every) : NaN, total = f.count.trim() ? Number(f.count) : NaN
+  const length = Number.isInteger(minutes) && minutes >= 5 && minutes <= 600 ? minutes : 60
   let plan: (Visit & { n: number; skip?: boolean })[] | string = []
   if (f.repeat && pet) try {
-    plan = planSeries(s, { petId: pet.id, date: f.date, time: f.time, minutes: minutes || 60, every, count: total }).map((v, n) => {
+    plan = planSeries(s, { petId: pet.id, date: f.date, time: f.time, minutes: length, every, count: total }).map((v, n) => {
       const e = edits[n]
       if (!e) return { ...v, n }
       const date = e.date ?? v.date, time = e.time ?? v.time, ok = validDate(date) && validTime(time)
-      return { date, time, n, skip: e.skip, problem: !ok ? 'Pick a day and time.' : date < today ? 'That day has already passed.' : problemAt(s, pet.id, `${date}T${time}`, minutes || 60) }
+      return { date, time, n, skip: e.skip, problem: !ok ? 'Pick a day and time.' : date < today ? 'That day has already passed.' : problemAt(s, pet.id, `${date}T${time}`, length) }
     })
   } catch (e) { if (!(e instanceof Problem)) throw e; plan = e.message }
   const kept = typeof plan === 'string' ? [] : plan.filter(v => !v.skip), edit = (n: number, e: object) => setEdits({ ...edits, [n]: { ...edits[n], ...e } })
