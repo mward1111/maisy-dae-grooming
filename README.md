@@ -4,10 +4,10 @@ An appointment book for one grooming shop, on one device. It works offline and h
 
 ## Use it
 
-- **On a computer:** open `dist/index.html` in Chrome, Edge or Safari. Keep the file in one place, because the data belongs to that file's location.
-- **On a phone:** the contents of `dist` need a free https web address (GitHub Pages, Netlify or Cloudflare Pages). Open it, then choose **Add to Home Screen** before entering clients.
+- **On a phone:** open https://mward1111.github.io/maisy-dae-grooming/ and choose **Add to Home Screen** before entering clients.
+- **On a computer:** open the same address in Chrome, Edge or Safari.
 
-Only the app goes on the web address. Client data stays on the device.
+The address holds only the app. Client data stays on the device.
 
 To move to another device, save a backup in Settings and restore it there.
 
@@ -24,6 +24,8 @@ To move to another device, save a backup in Settings and restore it there.
     npm test               # rules, texts, storage
     npm start              # builds, then http://localhost:4173
     npm run walkthrough    # uses the built app in a browser; needs Playwright
+
+To publish a change, run `npm run build` and commit the contents of `dist` to the `gh-pages` branch. GitHub Pages serves that branch.
 
 `src/logic` has the rules, `src/store.ts` saves, `src/ui` has the screens. To change the icon, replace the files in `static` and `src/maisy.webp`.
 
