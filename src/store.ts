@@ -43,7 +43,9 @@ export async function openStore() {
   ;(channel as any)?.unref?.()
 
   const get = <T = any>(key: string): Promise<T | undefined> => run(() => done(db.transaction('data').objectStore('data').get(key)))
+  let copyPhotos: Set<string> | null = null
   const set = (key: string, value: unknown) => run(async () => {
+    if (key === 'undo' || key.startsWith('copy:')) copyPhotos = null
     const tx = db.transaction('data', 'readwrite', SAFE), end = finished(tx)
     value === undefined ? tx.objectStore('data').delete(key) : tx.objectStore('data').put(value, key)
     await end
@@ -146,13 +148,18 @@ export async function openStore() {
       if (!state.clients.length || await get('joining') || await get('copy:' + date)) return
       await set('copy:' + date, state)
       for (const old of (await this.copies()).slice(KEEP_COPIES)) await set('copy:' + old, undefined)
+      copyPhotos = null // another tab may have made a copy
       const keep = await this.photosInUse()
       for (const id of Object.keys(await this.photos())) if (!keep.has(id) && !(Date.now() - Number(/\d{13}$/.exec(id)?.[0] ?? 0) < 86_400_000)) await run(async () => { const tx = db.transaction('photos', 'readwrite'), end = finished(tx); tx.objectStore('photos').delete(id); await end })
     },
     /** Photos the book or any copy of it still points to. */
     async photosInUse(): Promise<Set<string>> {
-      const books = [state, await get<State>('undo'), ...await Promise.all((await this.copies()).map(d => get<State>('copy:' + d)))]
-      return new Set(books.flatMap(b => b?.pets.flatMap(p => p.photo ?? []) ?? []))
+      const of = (b?: State) => b?.pets.flatMap(p => p.photo ?? []) ?? []
+      if (!copyPhotos) {
+        const books = [await get<State>('undo'), ...await Promise.all((await this.copies()).map(d => get<State>('copy:' + d)))]
+        copyPhotos = new Set(books.flatMap(of))
+      }
+      return new Set([...of(state), ...copyPhotos])
     },
     async copies(): Promise<string[]> {
       const keys = (await run(() => done(db.transaction('data').objectStore('data').getAllKeys()))).map(String)

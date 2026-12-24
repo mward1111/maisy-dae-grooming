@@ -160,10 +160,10 @@ export class Shop extends DurableObject<Env> {
       }
       this.setMeta('rev', String(rev))
     })
-    const records: unknown[] = []
+    const records: unknown[] = [], room = Number.isInteger(b.max) && b.max >= 0 ? Math.min(b.max, PAGE_BYTES) : PAGE_BYTES
     let size = 0, more = false, last = Number(b.since) || 0
     for (const r of this.sql.exec<{ k: string; rev: number; data: string | null }>('select k, rev, data from records where rev > ? order by rev limit ?', last, PAGE + 1)) {
-      if (records.length >= PAGE || size > PAGE_BYTES) { more = true; break }
+      if (records.length >= PAGE || size > room) { more = true; break }
       last = r.rev
       if (accepted[r.k] === r.rev) continue
       records.push(r); size += r.data?.length ?? 0

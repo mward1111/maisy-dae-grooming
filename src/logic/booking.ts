@@ -97,7 +97,7 @@ export function setStatus(s: State, id: number, to: Status, _now: Date, tell = t
 
 export function openTimes(s: State, i: { petId: number; date: string; minutes: number; ignoreId?: number }, now: Date): string[] {
   const { openTime, closeTime, closedDays } = s.settings
-  if (!validDate(i.date) || !(i.minutes >= 5) || closedDays.includes(weekday(i.date))) return []
+  if (!validDate(i.date) || !(i.minutes >= 5 && i.minutes <= 600) || closedDays.includes(weekday(i.date))) return []
   const out: string[] = [], close = `${i.date}T${closeTime}`, from = addDays(i.date, -1), to = addDays(i.date, 2)
   const near = { ...s, appts: s.appts.filter(a => a.start >= from && a.start < to) }
   for (let t = `${i.date}T${openTime}`; addMinutes(t, i.minutes) <= close; t = addMinutes(t, 30))

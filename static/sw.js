@@ -5,11 +5,14 @@ addEventListener('activate', e => e.waitUntil(clients.claim()))
 addEventListener('fetch', e => {
   const url = new URL(e.request.url)
   if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.endsWith('/version.json')) return
-  const page = e.request.mode === 'navigate', saved = () => caches.match(page ? './' : e.request)
+  // Only the app's own page is kept as the app; a picture opened by itself isn't.
+  const home = new URL(registration.scope).pathname, page = e.request.mode === 'navigate'
+  if (page && url.pathname !== home && url.pathname !== home + 'index.html') return
+  const saved = () => caches.match(page ? './' : e.request)
   // The whole answer is read before it's used: on a weak signal it can start well and then stall.
   const fresh = fetch(page ? url.href : e.request, { cache: 'no-cache' }).then(async r => {
     const answer = new Response(await r.blob(), { status: r.status, headers: r.headers })
-    if (r.ok) await (await caches.open(CACHE)).put(page ? './' : e.request, answer.clone())
+    if (r.ok && (!page || r.headers.get('content-type')?.includes('text/html'))) await (await caches.open(CACHE)).put(page ? './' : e.request, answer.clone())
     return answer
   })
   // Even if the saved copy is shown first, the download carries on, ready for next time.
@@ -44,7 +47,7 @@ addEventListener('push', e => e.waitUntil((async () => {
   try { a = await read(e.data.text()) } catch { a = { title: 'Maisy Dae Grooming', body: "Open the app to see what's next.", url: '#/' } }
   if (a.count) await navigator.setAppBadge?.(a.count).catch(() => {})
   // Phones withdraw permission if a push shows nothing, so something is always shown.
-  await registration.showNotification(a.title, { body: a.body, icon: 'icon-192.png', tag: a.url, data: a.url })
+  await registration.showNotification(a.title, { body: a.body, icon: 'icon-192.png', tag: a.url, renotify: true, data: a.url })
 })()))
 addEventListener('notificationclick', e => {
   e.notification.close()

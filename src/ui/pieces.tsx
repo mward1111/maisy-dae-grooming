@@ -96,14 +96,14 @@ export function Btn({ kind = 'plain', run, class: c, ...rest }: BtnProps) {
 }
 
 type Base = { label: string; hint?: ComponentChildren }
-export function Field({ label, hint, onText, ...rest }: Base & {
+export function Field({ label, hint, onText, secret, ...rest }: Base & {
   value: string; onText: (v: string) => void; type?: 'text' | 'password' | 'search' | 'tel' | 'number' | 'date' | 'time'
-  inputMode?: 'numeric' | 'decimal'; placeholder?: string; min?: string; max?: string; step?: string
+  inputMode?: 'numeric' | 'decimal'; placeholder?: string; min?: string; max?: string; step?: string; secret?: boolean
 }) {
   const id = useId()
   return <div class="field">
     <label for={id}>{label}</label>
-    <input autoComplete="off" autoCapitalize={rest.type === 'password' ? 'none' : undefined} {...rest as { type: 'text'; value: string }} id={id} aria-describedby={hint ? id + 'h' : undefined} onInput={e => onText(e.currentTarget.value)} />
+    <input autoComplete="off" autoCapitalize={secret ? 'none' : undefined} autoCorrect={secret ? 'off' : undefined} spellcheck={secret ? false : undefined} {...rest as { type: 'text'; value: string }} id={id} aria-describedby={hint ? id + 'h' : undefined} onInput={e => onText(e.currentTarget.value)} />
     {hint && <p class="hint" id={id + 'h'}>{hint}</p>}
   </div>
 }

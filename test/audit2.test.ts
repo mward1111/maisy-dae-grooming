@@ -2,7 +2,7 @@
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { beforeEach, expect, test } from 'vitest'
-import { move, setStatus } from '../src/logic/booking'
+import { move, openTimes, setStatus } from '../src/logic/booking'
 import { addFrom, mergeIn, type Base } from '../src/logic/merge'
 import { clearSample, sampleState } from '../src/logic/sample'
 import { saveClient, type Appt, type State } from '../src/logic/state'
@@ -105,4 +105,8 @@ test('"sent" always wins over "opened" and "not sent"', () => {
   expect(go(log('opened'), null, log('sent'))).toBe('sent')
   expect(go(log('opened'), log('sent'), null)).toBe('sent')
   expect(go(log('sent'), log('sent'), null)).toBeUndefined()
+})
+test('an absurd length shows no times instead of breaking the page', () => {
+  const { s, bella } = seed()
+  for (const minutes of [999999999999999, 601, -5, NaN]) expect(openTimes(s, { petId: bella.id, date: '2027-01-12', minutes }, NOW)).toEqual([])
 })

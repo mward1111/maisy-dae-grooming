@@ -32,15 +32,17 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
   const report = (s: Status) => { status = s; listeners.forEach(f => f()) }
 
   async function call(path: string, method = 'GET', body?: unknown, use = conn): Promise<any> {
-    let r: Response
+    let r: Response, answer: any
     try {
       r = await fetch((use?.server ?? server) + path, {
         method, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body), signal: AbortSignal.timeout(20_000),
         headers: { ...(use && { authorization: `Bearer ${use.token}` }), ...(body !== undefined && { 'content-type': typeof body === 'string' ? 'text/plain' : 'application/json' }) },
       })
+      // Read here, so an answer that starts and then stalls also counts as being offline.
+      if (r.ok) answer = r.headers.get('content-type')?.includes('json') ? await r.json() : await r.text()
     } catch { throw new Refused(0, 'offline') }
     if (!r.ok) throw new Refused(r.status, (await r.json().catch(() => ({}))).error ?? 'server')
-    return r.headers.get('content-type')?.includes('json') ? r.json() : r.text()
+    return answer
   }
   /** For things a person asked for: failures become a message they can act on. */
   const ask = async <T>(work: () => Promise<T>): Promise<T> => {
@@ -54,7 +56,9 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
   let sent: State | null = null
   const unsent = async () => { const s = store.state; if (s === sent) return []; const list = changes(s, (await store.getSync() ?? NO_SYNC()).records); if (!list.length) sent = s; return list }
 
-  let sendBytes = SEND_BYTES
+  let sendBytes = SEND_BYTES, pageBytes = 900_000
+  /** Pages already downloaded when a connection dropped, so the next try carries on from there. */
+  let partial: { c: Conn; from: number; items: Incoming[]; next: number } | null = null
   async function round(joining = false) {
     const c = conn!
     for (let stuck = 0; stuck < 20; stuck++) {
@@ -69,18 +73,23 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
       // Until the answer comes, nobody knows if these arrived. Remembering them means undoing one still counts as a change.
       const unanswered = (await store.get<Unanswered>('unanswered')) ?? {}
       if (batch.length) await store.set('unanswered', addUnanswered(unanswered, batch))
-      let r: any
-      try { r = await call('/sync', 'POST', { version: VERSION, since: from, changes: send }, c) } catch (e) {
-        // Too much for a slow connection: send less next time.
-        if (e instanceof Refused && e.code === 0) sendBytes = Math.max(50_000, sendBytes / 2)
-        throw e
+      const got = partial?.c === c && partial.from === from ? partial : { c, from, items: [] as Incoming[], next: from }
+      const page = async (list: typeof send) => {
+        try { return await call('/sync', 'POST', { version: VERSION, since: got.next, changes: list, max: pageBytes }, c) } catch (e) {
+          // Too much for a slow connection: send and ask for less next time.
+          if (e instanceof Refused && e.code === 0) { sendBytes = Math.max(50_000, sendBytes / 2); pageBytes = Math.max(50_000, pageBytes / 2) }
+          throw e
+        }
       }
-      const accepted: Record<string, number> = r.accepted, incoming: Incoming[] = []
+      let r = await page(send)
+      const accepted: Record<string, number> = r.accepted
       for (;;) {
-        incoming.push(...await Promise.all(r.records.map(async (x: any) => ({ k: x.k, rev: x.rev, value: x.data === null ? null : JSON.parse(await open(c.key, x.k, x.data)) }))))
+        got.items.push(...await Promise.all(r.records.map(async (x: any) => ({ k: x.k, rev: x.rev, value: x.data === null ? null : JSON.parse(await open(c.key, x.k, x.data)) }))))
+        got.next = r.next; partial = got
         if (!r.more) break
-        r = await call('/sync', 'POST', { version: VERSION, since: r.next, changes: [] }, c)
+        r = await page([])
       }
+      const incoming = got.items
       // Signed out or joined elsewhere while waiting: this news belongs to the old connection.
       if (conn !== c) return
       const accept = batch.filter(b => b.k in accepted)
@@ -89,6 +98,7 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
         mergeIn(s, sync.records, incoming.filter(x => accepted[x.k] !== x.rev), joining, unanswered)
         sync.rev = r.next
       })
+      partial = null
       if (batch.length || Object.keys(unanswered).length) await store.set('unanswered', undefined)
       joining = false
       if (accept.length) stuck = 0
@@ -129,6 +139,8 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
     sentAlerts = text; alertsDone = { s, day }
   }
 
+  /** Set when the shop's calendar link has been replaced by one no device knows. */
+  let broken = false
   let sentFeed = '', feedDone: { s: State; day: string } | null = null
   const feedId = (key: string) => sha256(urlKey(key))
   async function sendFeed(c: Conn, key: string, people: boolean, s: State) {
@@ -138,16 +150,26 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
   }
   async function calendar() {
     const c = conn!, s = store.state, day = dateOf(stamp(now())), feed = s.settings.calendar
-    if (feedDone?.s === s && feedDone.day === day) return
+    // A new link was asked for, but the answer never came.
+    const next = await store.get<{ key: string; people: boolean }>('calendar-next')
+    if (feedDone?.s === s && feedDone.day === day && !next) return
+    if (next) sentFeed = ''
+    if (next && !feed) await call(`/calendar/${await feedId(next.key)}`, 'DELETE', undefined, c)
     // Every device shuts off a link it knew that is no longer in use, until the server confirms.
     const id = feed && await feedId(feed.key), was = await store.get<string>('calendar-id')
     if (was && was !== id) await call(`/calendar/${was}`, 'DELETE', undefined, c)
     if (was !== (id ?? undefined)) await store.set('calendar-id', id ?? undefined)
-    if (feed) try { await sendFeed(c, feed.key, feed.people, s) } catch (e) {
+    if (feed) try { await sendFeed(c, feed.key, feed.people, s); broken = false } catch (e) {
       if (!(e instanceof Refused) || e.code !== 410) throw e
+      if (e.message === 'replaced' && next) {
+        // The server did get it, so finish the job.
+        await store.set('calendar-id', await feedId(next.key))
+        await store.update(d => { d.settings.calendar = { key: next.key, people: next.people } }); again = true
+      } else if (e.message === 'replaced') broken = true
       // Turned off by another device, or by this one just before its connection dropped.
-      if (e.message === 'off') { await store.update(d => { if (d.settings.calendar?.key === feed.key) d.settings.calendar = null }); again = true }
+      else { await store.update(d => { if (d.settings.calendar?.key === feed.key) d.settings.calendar = null }); again = true }
     }
+    if (next) await store.set('calendar-next', undefined)
     feedDone = { s, day }
   }
 
@@ -161,7 +183,9 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
         const first = joining || !!(await store.get('joining'))
         await round(first)
         if (first) await store.set('joining', undefined)
-        await photos(); await alerts(); await calendar()
+        await alerts(); await calendar()
+        // Pictures are the biggest thing sent, so they go last, and one that won't go through holds up nothing else.
+        try { await photos() } catch (e) { if (!(e instanceof Refused) || e.code === 401 || e.code === 426) throw e }
       }
       await (lock && !opts.now ? lock.request('sync', work) : work())
       report(conn ? { state: 'ok', at: Date.now() } : { state: 'off' })
@@ -184,7 +208,7 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
   const connect = async (c: Conn, returning = false) => {
     if (!returning) { await store.clearSync(); await store.set('calendar-id', undefined); await store.set('unanswered', undefined) }
     await store.set('left', undefined); await store.set('conn', c)
-    conn = c; onServer = null; sentAlerts = ''; sentFeed = ''; sent = photosDone = alertsDone = feedDone = null
+    conn = c; onServer = null; partial = null; broken = false; sentAlerts = ''; sentFeed = ''; sent = photosDone = alertsDone = feedDone = null
   }
   const checkPassword = (p: string) => { if (p.length < 10) throw new Problem('Use at least 10 characters. A few random words work well.') }
   const lockKey = async (key: string, password: string) => {
@@ -219,7 +243,7 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
       const last = conn ?? await store.get<Conn>('left')
       if (last?.key === key && await store.getSync()) { await connect(c, true); await run(); return }
       // Setup was interrupted before anything was sent: this device carries on with its own book.
-      const first = await call('/sync', 'POST', { version: VERSION, since: 0, changes: [] }, c)
+      const first = await call('/sync', 'POST', { version: VERSION, since: 0, changes: [], max: 0 }, c)
       if (!first.records.length) {
         await store.update(s => { Object.assign(s, clearSample(s)) })
         await connect(c); await run(); return
@@ -265,9 +289,13 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
     /** Makes a new private link, which also shuts off any earlier one. Nothing changes unless the server has it. */
     startCalendar: (people: boolean) => ask(async () => {
       const key = randomB64(32), zone = store.state.settings.zone ?? deviceZone()
+      feedDone = null
+      await store.set('calendar-next', { key, people })
       await sendFeed(conn!, key, people, { ...store.state, settings: { ...store.state.settings, zone } })
       await store.set('calendar-id', await feedId(key))
+      broken = false
       await store.update(s => { s.settings.calendar = { key, people }; s.settings.zone = zone })
+      await store.set('calendar-next', undefined)
       await run()
     }),
     stopCalendar: () => ask(async () => {
@@ -278,6 +306,7 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
       await run()
       if (await store.get('calendar-id')) throw new Problem("Turned off here, but the server couldn't be reached. The link stops working once this device is back online.")
     }),
+    get calendarBroken() { return broken },
     calendarLink: () => { const k = store.state.settings.calendar?.key; return conn && k ? `${conn.server}/calendar/${urlKey(k)}.ics` : null },
 
     pushKey: () => ask(async () => (await call('/push')) as { key: string; on: boolean }),

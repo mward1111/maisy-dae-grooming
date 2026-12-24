@@ -303,6 +303,52 @@ test('making a link while offline changes nothing', async () => {
   await a.sync.run()
   expect(a.sync.calendarLink()).toBe(link); expect((await got(link)).status).toBe(200)
 })
+test('a photo that will not go through does not hold up alerts or the calendar', async () => {
+  const { a } = await pair(), real = globalThis.fetch, day = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10)
+  await a.sync.startCalendar(false)
+  globalThis.fetch = (u, i) => String(u).includes('/photo/') ? Promise.reject(new TypeError('timeout')) : real(u, i)
+  await a.store.update(s => { bookAt(s, a.max.id, `${day} 12:00`, 60, { now: new Date() }); s.pets.find(p => p.id === a.max.id)!.photo = 'p7' }, { id: 'p7', data: PIC })
+  await a.sync.run(); globalThis.fetch = real
+  expect((await got(a.sync.calendarLink()!)).text).toContain('Max: Full groom')
+  expect(a.sync.status.state).toBe('ok')
+  await a.sync.run(); expect((await createSync((await device()).store, server)).status.state).toBe('off')
+  const { token } = await a.store.get('conn')
+  expect((await (await fetch(server + '/photos', { headers: { authorization: `Bearer ${token}` } })).json()).ids).toContain('p7')
+})
+test('a new calendar link whose reply was lost still takes effect everywhere', async () => {
+  const { a, b } = await pair(), real = globalThis.fetch
+  await a.sync.startCalendar(false); const old = a.sync.calendarLink()!; await b.sync.run()
+  globalThis.fetch = async (u, i) => { const r = await real(u, i); if (i?.method === 'PUT' && String(u).endsWith('/calendar')) throw new TypeError('lost'); return r }
+  await expect(a.sync.startCalendar(true)).rejects.toThrow("Can't reach"); globalThis.fetch = real
+  await a.sync.run(); await b.sync.run()
+  expect(a.sync.calendarLink()).not.toBe(old); expect(b.sync.calendarLink()).toBe(a.sync.calendarLink())
+  expect((await got(a.sync.calendarLink()!)).status).toBe(200); expect((await got(old)).status).toBe(404)
+})
+test('a link that stopped working says so', async () => {
+  const { a, b } = await pair(), { token } = await a.store.get('conn')
+  await a.sync.startCalendar(false); await b.sync.run()
+  await fetch(server + '/calendar', { method: 'PUT', body: JSON.stringify({ id: 'a'.repeat(64), data: 'x' }), headers: { authorization: `Bearer ${token}` } })
+  await a.store.update(s => { s.settings.shopName = 'Paws 2' }); await a.sync.run()
+  expect(a.sync.calendarBroken).toBe(true)
+  await a.sync.startCalendar(false); expect(a.sync.calendarBroken).toBe(false)
+})
+test('a download that stalls counts as offline, and picks up where it stopped', async () => {
+  const { a } = await pair(), real = globalThis.fetch
+  await a.store.update(s => { for (let i = 0; i < 1500; i++) saveClient(s, { ...eve, notes: 'n'.repeat(900), firstName: `C${i}`, phone: String(6000000000 + i) }) }); await a.sync.run()
+  const c = await device(); let pages: number[] = [], stalled = 0
+  globalThis.fetch = async (u, i) => {
+    const r = await real(u, i)
+    if (!String(u).endsWith('/sync')) return r
+    const text = await r.text(), n = JSON.parse(text).records?.length ?? 0
+    if (pages.length === 2 && !stalled++) return { ok: true, status: 200, headers: r.headers, json: () => Promise.reject(new DOMException('x', 'TimeoutError')) } as any
+    pages.push(n); return new Response(text, { status: r.status, headers: r.headers })
+  }
+  await expect(c.sync.join(PASSWORD, 'Slow')).rejects.toThrow("Can't reach")
+  const before = pages.reduce((x, y) => x + y, 0); pages = [0, 0, 0]
+  await c.sync.run(); globalThis.fetch = real
+  expect(c.store.state.clients).toHaveLength(1502)
+  expect(before).toBeGreaterThan(0); expect(pages.reduce((x, y) => x + y, 0)).toBeLessThan(1600)
+}, 30_000)
 test('a slow connection sends smaller pieces until they fit', async () => {
   const { a, b } = await pair(), real = globalThis.fetch
   await a.store.update(s => { for (let i = 0; i < 900; i++) saveClient(s, { ...eve, notes: 'n'.repeat(400), firstName: `C${i}`, phone: String(6000000000 + i) }) })
