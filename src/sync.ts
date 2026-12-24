@@ -3,7 +3,7 @@ import { alertsFor } from './logic/alerts'
 import { calendarFeed } from './logic/feed'
 import { changes, mergeIn, type Incoming } from './logic/merge'
 import { emptyState, Problem, VERSION, type State } from './logic/state'
-import { dateOf, stamp } from './logic/time'
+import { dateOf, deviceZone, stamp } from './logic/time'
 import { NO_SYNC, type Store } from './store'
 
 export interface Conn { server: string; token: string; key: string }
@@ -48,18 +48,24 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
   let sent: State | null = null
   const unsent = async () => { const s = store.state; if (s === sent) return []; const list = changes(s, (await store.getSync() ?? NO_SYNC()).records); if (!list.length) sent = s; return list }
 
+  let sendBytes = SEND_BYTES
   async function round(joining = false) {
     const c = conn!
     for (let stuck = 0; stuck < 20; stuck++) {
       const known = (await store.getSync()) ?? NO_SYNC(), from = known.rev
       const all = joining ? [] : await unsent(), batch: { k: string; base: number; data: string | null; value: any }[] = []
-      for (let i = 0, size = 0; i < all.length && i < SEND && size < SEND_BYTES; i++) {
+      for (let i = 0, size = 0; i < all.length && i < SEND && size < sendBytes; i++) {
         const { k, base, value } = all[i], data = value === null ? null : await seal(c.key, k, JSON.stringify(value))
         size += data?.length ?? 0
         batch.push({ k, base, data, value: value && structuredClone(value) })
       }
       const send = batch.map(({ k, base, data }) => ({ k, base, data }))
-      let r = await call('/sync', 'POST', { version: VERSION, since: from, changes: send }, c)
+      let r: any
+      try { r = await call('/sync', 'POST', { version: VERSION, since: from, changes: send }, c) } catch (e) {
+        // Too much for a slow connection: send less next time.
+        if (e instanceof Refused && e.code === 0) sendBytes = Math.max(50_000, sendBytes / 2)
+        throw e
+      }
       const accepted: Record<string, number> = r.accepted, incoming: Incoming[] = []
       for (;;) {
         incoming.push(...await Promise.all(r.records.map(async (x: any) => ({ k: x.k, rev: x.rev, value: x.data === null ? null : JSON.parse(await open(c.key, x.k, x.data)) }))))
@@ -115,12 +121,25 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
   }
 
   let sentFeed = '', feedDone: { s: State; day: string } | null = null
+  const feedId = (key: string) => sha256(urlKey(key))
+  async function sendFeed(c: Conn, key: string, people: boolean, s: State) {
+    const text = key + people + calendarFeed(s, now(), people)
+    if (text !== sentFeed) await call('/calendar', 'PUT', { id: await feedId(key), data: await seal(key, 'calendar', calendarFeed(s, now(), people, now())) }, c)
+    sentFeed = text
+  }
   async function calendar() {
     const c = conn!, s = store.state, day = dateOf(stamp(now())), feed = s.settings.calendar
-    if (!feed || (feedDone?.s === s && feedDone.day === day)) return
-    const text = feed.key + calendarFeed(s, now())
-    if (text !== sentFeed) await call('/calendar', 'PUT', { id: await sha256(urlKey(feed.key)), data: await seal(feed.key, 'calendar', text.slice(feed.key.length)) }, c)
-    sentFeed = text; feedDone = { s, day }
+    if (feedDone?.s === s && feedDone.day === day) return
+    // Every device shuts off a link it knew that is no longer in use, until the server confirms.
+    const id = feed && await feedId(feed.key), was = await store.get<string>('calendar-id')
+    if (was && was !== id) await call(`/calendar/${was}`, 'DELETE', undefined, c)
+    if (was !== (id ?? undefined)) await store.set('calendar-id', id ?? undefined)
+    if (feed) try { await sendFeed(c, feed.key, feed.people, s) } catch (e) {
+      if (!(e instanceof Refused) || e.code !== 410) throw e
+      // Turned off by another device, or by this one just before its connection dropped.
+      if (e.message === 'off') { await store.update(d => { if (d.settings.calendar?.key === feed.key) d.settings.calendar = null }); again = true }
+    }
+    feedDone = { s, day }
   }
 
   async function runOnce(joining: boolean) {
@@ -152,7 +171,7 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
   }
   /** At most four photo downloads at a time. */
   const fetching: Promise<unknown>[] = []
-  const connect = async (c: Conn) => { await store.clearSync(); await store.set('photos-sent', undefined); onServer = null; await store.set('conn', c); conn = c; sentAlerts = ''; sentFeed = ''; sent = photosDone = alertsDone = feedDone = null }
+  const connect = async (c: Conn) => { await store.clearSync(); await store.set('photos-sent', undefined); await store.set('calendar-id', undefined); onServer = null; await store.set('conn', c); conn = c; sentAlerts = ''; sentFeed = ''; sent = photosDone = alertsDone = feedDone = null }
   const checkPassword = (p: string) => { if (p.length < 10) throw new Problem('Use at least 10 characters. A few random words work well.') }
   const lockKey = async (key: string, password: string) => {
     const salt = randomB64(16), { auth, unlock } = await fromPassword(password, salt, opts.rounds)
@@ -220,17 +239,21 @@ export async function createSync(store: Store, server: string, opts: { rounds?: 
       return work
     },
 
-    /** Makes a new private link, which also shuts off any earlier one. */
+    /** Makes a new private link, which also shuts off any earlier one. Nothing changes unless the server has it. */
     startCalendar: (people: boolean) => ask(async () => {
-      const key = randomB64(32)
-      await store.update(s => { s.settings.calendar = { key, people } })
+      const key = randomB64(32), zone = store.state.settings.zone ?? deviceZone()
+      await sendFeed(conn!, key, people, { ...store.state, settings: { ...store.state.settings, zone } })
+      await store.set('calendar-id', await feedId(key))
+      await store.update(s => { s.settings.calendar = { key, people }; s.settings.zone = zone })
       await run()
-      if (status.state !== 'ok') throw new Refused(0, 'offline')
     }),
     stopCalendar: () => ask(async () => {
-      await call('/calendar', 'DELETE')
+      const { calendar: feed } = store.state.settings
+      if (feed) await store.set('calendar-id', await feedId(feed.key))
+      // Saved first; every sync then repeats it to the server until that's confirmed.
       await store.update(s => { s.settings.calendar = null })
       await run()
+      if (await store.get('calendar-id')) throw new Problem("Turned off here, but the server couldn't be reached. The link stops working once this device is back online.")
     }),
     calendarLink: () => { const k = store.state.settings.calendar?.key; return conn && k ? `${conn.server}/calendar/${urlKey(k)}.ics` : null },
 

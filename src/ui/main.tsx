@@ -2,7 +2,7 @@ import { Component, render, type ComponentChildren } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import { sampleState } from '../logic/sample'
 import { Problem } from '../logic/state'
-import { dateOf, stamp } from '../logic/time'
+import { dateOf, deviceZone, stamp } from '../logic/time'
 import { openStore, type Store } from '../store'
 import { createSync, type Sync } from '../sync'
 import { ApptPage } from './appt'
@@ -115,6 +115,8 @@ function keepInStep(store: Store, sync: Sync) {
   let t: ReturnType<typeof setTimeout>
   const copy = () => { if (store.state.ready && !store.state.sample) store.keepCopy(dateOf(stamp(new Date()))).catch(e => console.warn('copy', e)) }
   store.checkCopies().then(copy)
+  const { ready, sample, settings } = store.state
+  if (ready && !sample && !settings.zone) store.update(s => { s.settings.zone ??= deviceZone() }).catch(e => console.warn('zone', e))
   const soon = (ms: number) => { clearTimeout(t); t = setTimeout(() => { if (sync.connected) sync.run() }, ms) }
   store.subscribe(() => soon(1000))
   addEventListener('online', () => soon(0))

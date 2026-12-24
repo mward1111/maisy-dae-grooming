@@ -48,6 +48,8 @@ export interface Settings {
   alerts: { texts: boolean; textsTime: string; before: number }
   /** Set while calendar apps can subscribe. The key is part of the link and unlocks the calendar. */
   calendar: { key: string; people: boolean } | null
+  /** Where the shop is, such as 'America/Chicago', so travelling with a phone doesn't shift its times. */
+  zone: string | null
 }
 /** Raise this, and teach `upgrade` the old shape, whenever saved data changes shape. */
 export const VERSION = 2
@@ -88,7 +90,7 @@ export const emptyState = (): State => ({
   settings: {
     shopName: 'Maisy Dae Grooming', openTime: '08:00', closeTime: '18:00', closedDays: [0],
     capacity: 1, remindDays: 2, wording: { ...WORDING }, lastBackup: null,
-    taxRate: 0, alerts: { texts: true, textsTime: '08:30', before: 0 }, calendar: null,
+    taxRate: 0, alerts: { texts: true, textsTime: '08:30', before: 0 }, calendar: null, zone: null,
   },
   clients: [], pets: [], services: starterServices(), appts: [], texts: [],
 })

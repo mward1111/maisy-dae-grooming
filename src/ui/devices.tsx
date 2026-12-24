@@ -46,7 +46,7 @@ function SetupForm() {
 }
 
 export function Devices() {
-  const sync = useSync(), [list, setList] = useState<Device[]>(), [mode, setMode] = useState<'setup' | 'join'>(), [pw, setPw] = useState({ a: '', b: '' })
+  const sync = useSync(), [list, setList] = useState<Device[]>(), [mode, setMode] = useState<'setup' | 'join'>(), [pw, setPw] = useState({ a: '', b: '' }), cal = useData().settings.calendar, [relink, setRelink] = useState(true)
   const load = () => attempt(async () => setList(await sync.devices()))
   useEffect(() => { if (sync.connected && navigator.onLine) load() }, [sync.connected])
   if (!SERVER) return <Page title="Devices" back="/settings"><p>Sharing between devices isn't switched on yet. The shop's free server has to be set up first.</p></Page>
@@ -57,7 +57,11 @@ export function Devices() {
   </Page>
   return <Page title="Devices" back="/settings" sub={STATE_WORDS[sync.status.state]} action={<Btn run={() => sync.run()}>Sync now</Btn>}>
     <ul class="queue">{list?.map(d => <li key={d.id}><div class="queue-head"><span><b>{d.name}{d.me && ' (this one)'}</b><span>Last used {shortDate(stamp(new Date(d.seen)))}{d.push ? '. Gets notifications' : ''}</span></span></div>
-      {!d.me && <Confirm label="Sign out" question={`Sign out ${d.name}? It stops getting updates but keeps what it already has.`} yes="Sign out" run={() => attempt(async () => { await sync.removeDevice(d.id); await load() })} />}</li>)}</ul>
+      {!d.me && <Confirm label="Sign out" question={`Sign out ${d.name}? It stops getting updates but keeps what it already has.`} yes="Sign out" run={() => attempt(async () => {
+          await sync.removeDevice(d.id)
+          if (cal && relink) { await sync.startCalendar(cal.people); say('Signed out. Add the new calendar link to your calendar app.') }
+          await load()
+        })}>{cal && <Check label="Make a new calendar link too, because this device has the current one" checked={relink} onCheck={setRelink} />}</Confirm>}</li>)}</ul>
     <p class="hint">To add a device, open the app there, go to Settings, Devices, and choose Join my shop.</p>
     <details><summary>Change the shop password</summary>
       <Field label="New password" type="password" value={pw.a} onText={v => setPw({ ...pw, a: v })} /><Field label="Type it again" type="password" value={pw.b} onText={v => setPw({ ...pw, b: v })} />

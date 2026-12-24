@@ -2,9 +2,11 @@
 import { expect, test } from 'vitest'
 import { alertsFor } from '../src/logic/alerts'
 import { deactivatePet, move, setStatus } from '../src/logic/booking'
-import { addFrom, mergeIn, keepOthers, type Base } from '../src/logic/merge'
+import { addFrom, changes, mergeIn, toRecords, keepOthers, type Base } from '../src/logic/merge'
 import type { Appt, State } from '../src/logic/state'
 import { dueBack, logText, textsToSend } from '../src/logic/texts'
+import { calendarFeed } from '../src/logic/feed'
+import { moment } from '../src/logic/time'
 import { at, bookAt, NOW, past, seed } from './helpers'
 
 /** What this device ends up with after `mine` and `theirs` were both made from the same visit. */
@@ -93,4 +95,30 @@ test('a very long note cannot make an alert too big to send', () => {
   bookAt(s, bella.id, '2027-01-12 14:00')
   for (const a of alertsFor(s, NOW)) expect(JSON.stringify(a).length).toBeLessThan(700)
   deactivatePet(s, bella.id, NOW)
+})
+test('a setting that is new in this version is not a change made by this device', () => {
+  const { s } = seed(), base: Base = {}
+  for (const [k, value] of toRecords(s)) base[k] = { rev: 1, value: structuredClone(value) }
+  delete base.settings.value.calendar; delete base.settings.value.zone
+  expect(changes(s, base)).toEqual([])
+  mergeIn(s, base, [{ k: 'settings', rev: 2, value: { ...base.settings.value, calendar: { key: 'k', people: true } } }])
+  expect(s.settings.calendar).toEqual({ key: 'k', people: true })
+})
+test("times are the shop's, wherever the device is", () => {
+  const iso = (w: string, z: string | null) => moment(w, z).toISOString()
+  expect(iso('2027-01-12T14:00', 'America/Chicago')).toBe('2027-01-12T20:00:00.000Z')
+  expect(iso('2027-07-12T14:00', 'America/Chicago')).toBe('2027-07-12T19:00:00.000Z')
+  expect(iso('2027-07-12T14:00', 'America/Phoenix')).toBe('2027-07-12T21:00:00.000Z')
+  expect(iso('2027-03-14T01:30', 'America/New_York')).toBe('2027-03-14T06:30:00.000Z')
+  expect(iso('2027-03-14T03:30', 'America/New_York')).toBe('2027-03-14T07:30:00.000Z')
+  expect(iso('2027-01-12T14:00', null)).toBe(at('2027-01-12 14:00').toISOString())
+  const { s, bella } = seed()
+  s.settings.zone = 'Asia/Tokyo'; s.settings.alerts.before = 15
+  bookAt(s, bella.id, '2027-01-12 14:00')
+  expect(calendarFeed(s, NOW, false)).toContain('DTSTART:20270112T050000Z')
+  expect(alertsFor(s, NOW).find(a => a.title.startsWith('Bella at'))!.at).toBe(Date.UTC(2027, 0, 12, 4, 45))
+})
+test('an empty calendar is still a valid one', () => {
+  const f = calendarFeed(seed().s, NOW, false)
+  expect(f).toContain('BEGIN:VTIMEZONE'); expect(f).not.toContain('VEVENT')
 })

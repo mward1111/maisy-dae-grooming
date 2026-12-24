@@ -98,7 +98,9 @@ const link = await a.getByRole('link', { name: 'Add to Apple Calendar' }).getAtt
 assert.match(link, /^webcal:\/\/localhost:4198\/calendar\/[\w-]{43}\.ics$/)
 assert.match(await (await fetch(link.replace('webcal', 'http'))).text(), /SUMMARY:Bella: Full groom/)
 assert.ok((await a.getByRole('link', { name: 'Add to Google Calendar' }).getAttribute('href')).endsWith(encodeURIComponent(link)))
-console.log('calendar link: shows the appointment')
+await tap(a, 'Turn off'); await a.locator('.confirm').getByRole('button', { name: 'Turn off' }).click(); await see(a, 'Calendar link is off')
+assert.equal((await fetch(link.replace('webcal', 'http'))).status, 404)
+console.log('calendar link: shows the appointment, and turns off')
 
 // 5. A notification, locked with the shop's key and read by the service worker
 await visit(a, '#/settings/notifications'); await see(a, 'Turn on notifications'); await shot(a, 'notifications')

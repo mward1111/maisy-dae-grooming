@@ -5,14 +5,17 @@ export interface Snapshot { state: State; photos: Record<string, string> }
 const APP = 'maisy-dae-grooming'
 
 export const makeBackup = (state: State, photos: Record<string, string>, now: Date) =>
-  JSON.stringify({ app: APP, savedAt: stamp(now), state, photos })
+  // The calendar link is a key to live data, so it stays out of files.
+  JSON.stringify({ app: APP, savedAt: stamp(now), state: { ...state, settings: { ...state.settings, calendar: null } }, photos })
 
 export function readBackup(text: string): Snapshot {
   let f: any
   try { f = JSON.parse(text) } catch { throw new Problem("That file isn't a complete backup. Nothing was changed.") }
   if (f?.app === APP && f.state?.version > VERSION) throw new Problem('That backup was made by a newer version of the app. Reload to update, then try again.')
   if (f?.app !== APP || !valid(f)) throw new Problem("That file isn't a backup from this app, or it's damaged. Nothing was changed.")
-  return { state: upgrade(f.state), photos: f.photos ?? {} }
+  const state = upgrade(f.state)
+  state.settings.calendar = null
+  return { state, photos: f.photos ?? {} }
 }
 
 function valid(f: any): boolean {

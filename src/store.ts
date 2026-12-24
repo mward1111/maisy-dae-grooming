@@ -79,27 +79,32 @@ export async function openStore() {
     async clearSync() { known = null; await set('sync', undefined); await set('sync-mark', undefined) },
 
     /** Reads, changes and saves in one transaction. If `change` throws, nothing is saved. */
-    update: <T>(change: (s: State) => T, photo?: { id: string; data: string }): Promise<T> => run(async () => {
-      const tx = db.transaction(['data', 'photos'], 'readwrite', SAFE)
-      const end = finished(tx)
-      end.catch(() => {})
-      const data = tx.objectStore('data')
-      let draft: State, result: T
-      try {
-        const raw = await done(data.get('state'))
-        draft = raw ? upgrade(raw) : emptyState()
-        result = change(draft)
-      } catch (e) { tx.abort(); throw e }
-      data.put(draft, 'state')
-      if (photo) tx.objectStore('photos').put(photo.data, photo.id)
-      await end
+    async update<T>(change: (s: State) => T, photo?: { id: string; data: string }): Promise<T> {
+      const { draft, result } = await run(async () => {
+        const tx = db.transaction(['data', 'photos'], 'readwrite', SAFE)
+        const end = finished(tx)
+        end.catch(() => {})
+        const data = tx.objectStore('data')
+        let draft: State, result: T
+        try {
+          const raw = await done(data.get('state'))
+          draft = raw ? upgrade(raw) : emptyState()
+          result = change(draft)
+        } catch (e) { try { tx.abort() } catch { /* the connection was cut */ } throw e }
+        data.put(draft, 'state')
+        if (photo) tx.objectStore('photos').put(photo.data, photo.id)
+        await end
+        return { draft, result }
+      })
+      // Outside the part that may be tried twice: by now the change is saved.
       show(draft)
       channel?.postMessage(1)
       return result
-    }),
+    },
 
     /** Like `update`, for changes from other devices: the data and the record of what was synced are saved together. */
-    merge: (change: (s: State, sync: SyncState) => void) => run(async () => {
+    async merge(change: (s: State, sync: SyncState) => void) {
+      const draft = await run(async () => {
       const tx = db.transaction('data', 'readwrite', SAFE), end = finished(tx), data = tx.objectStore('data')
       end.catch(() => {})
       const [raw, was] = await Promise.all([done(data.get('state')), done(data.get('sync-mark'))])
@@ -111,20 +116,24 @@ export async function openStore() {
       data.put(draft, 'state'); data.put(sync, 'sync'); data.put(mark, 'sync-mark')
       await end
       known = { mark, sync }
+      return draft
+      })
       show(draft)
       channel?.postMessage(1)
-    }),
+    },
 
-    replace: (snap: Snapshot) => run(async () => {
+    async replace(snap: Snapshot) {
+      await run(async () => {
       const tx = db.transaction(['data', 'photos'], 'readwrite', SAFE), end = finished(tx)
       const photos = tx.objectStore('photos')
       photos.clear()
       for (const [id, data] of Object.entries(snap.photos)) photos.put(data, id)
       tx.objectStore('data').put(snap.state, 'state')
       await end
+      })
       show(await read())
       channel?.postMessage(1)
-    }),
+    },
 
     /** One copy a day on this device, in case of a mistake or a bad update. */
     async keepCopy(date: string) {
@@ -163,7 +172,7 @@ export async function openStore() {
     /** Changes the whole book, keeping the present one so it can be undone. */
     async goTo(book: State) {
       await set('undo', state)
-      await this.update(s => { const { lastBackup } = s.settings; Object.assign(s, structuredClone(book)); s.settings.lastBackup = lastBackup })
+      await this.update(s => { const { lastBackup, calendar, zone } = s.settings; Object.assign(s, structuredClone(book)); Object.assign(s.settings, { lastBackup, calendar, zone }) })
     },
     /** Joining a shop: this device's own book is set aside where it can't be mistaken for the shop's. */
     async setAside(now: Date) {

@@ -226,6 +226,39 @@ test('the calendar link shows appointments, follows changes, and can be shut off
   expect((await read(last)).status).toBe(404)
   expect(b.sync.calendarLink()).toBeNull()
 })
+const got = async (u: string) => { const r = await fetch(u); return { status: r.status, text: await r.text() } }
+test('a calendar link that was turned off or replaced can never come back', async () => {
+  const { a, b } = await pair(), real = globalThis.fetch
+  await a.sync.startCalendar(true); const first = a.sync.calendarLink()!
+  await b.sync.run(); await a.store.keepCopy('2027-01-01')
+  await a.sync.startCalendar(false); const second = a.sync.calendarLink()!
+  await b.store.update(s => saveClient(s, eve)); await b.sync.run()
+  expect((await got(first)).status).toBe(404); expect((await got(second)).status).toBe(200)
+  await a.store.restoreCopy('2027-01-01'); await a.sync.run() // going back keeps the present link
+  expect(a.sync.calendarLink()).toBe(second); expect((await got(first)).status).toBe(404); expect((await got(second)).status).toBe(200)
+  // Turned off, but the reply is lost; the other device still has the link in its settings.
+  globalThis.fetch = async (u, i) => { const r = await real(u, i); if (i?.method === 'DELETE') throw new TypeError('cut'); return r }
+  await a.sync.stopCalendar().catch(() => {}); globalThis.fetch = real
+  await b.store.update(s => { s.clients[0].notes = 'x' }); await b.sync.run(); await a.sync.run(); await b.sync.run()
+  expect((await got(second)).status).toBe(404)
+  expect([a.sync.calendarLink(), b.sync.calendarLink()]).toEqual([null, null])
+})
+test('making a link while offline changes nothing', async () => {
+  const { a } = await pair(), real = globalThis.fetch
+  await a.sync.startCalendar(false); const link = a.sync.calendarLink()!
+  globalThis.fetch = () => Promise.reject(new TypeError('offline'))
+  await expect(a.sync.startCalendar(true)).rejects.toThrow("Can't reach"); globalThis.fetch = real
+  await a.sync.run()
+  expect(a.sync.calendarLink()).toBe(link); expect((await got(link)).status).toBe(200)
+})
+test('a slow connection sends smaller pieces until they fit', async () => {
+  const { a, b } = await pair(), real = globalThis.fetch
+  await a.store.update(s => { for (let i = 0; i < 900; i++) saveClient(s, { ...eve, notes: 'n'.repeat(400), firstName: `C${i}`, phone: String(6000000000 + i) }) })
+  globalThis.fetch = (u, i) => String(i?.body ?? '').length > 200_000 ? Promise.reject(new TypeError('timeout')) : real(u, i)
+  for (let i = 0; i < 4; i++) await a.sync.run()
+  globalThis.fetch = real
+  expect(a.sync.status.state).toBe('ok'); await b.sync.run(); expect(b.store.state.clients).toHaveLength(902)
+}, 30_000)
 test('notifications arrive on time, encrypted, once, on every device that wants them', async () => {
   const { a, b } = await pair(), ecdh = createECDH('prime256v1'), auth = randomBytes(16)
   ecdh.generateKeys()

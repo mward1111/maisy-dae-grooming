@@ -1,15 +1,13 @@
 import { canMove } from './booking'
 import { getPet, serviceNames, type State } from './state'
 import { KIND_LABEL, textsAt } from './texts'
-import { addDays, addMinutes, dateOf, stamp, timeLabel } from './time'
+import { addDays, addMinutes, dateOf, moment as momentIn, stamp, timeLabel } from './time'
 
 export interface Alert { at: number; title: string; body: string; url: string; count?: number }
-/** This device's clock turns a wall-clock time into a moment. */
-const moment = (s: string) => new Date(s + ':00')
 
 /** What to notify about over the next two weeks, if nothing changes. Worked out again after every change. */
 export function alertsFor(s: State, now: Date): Alert[] {
-  const { texts, textsTime, before } = s.settings.alerts, today = dateOf(stamp(now)), out: Alert[] = []
+  const { texts, textsTime, before } = s.settings.alerts, today = dateOf(stamp(now)), out: Alert[] = [], moment = (w: string) => momentIn(w, s.settings.zone)
   const mornings = Array.from({ length: 14 }, (_, i) => moment(`${addDays(today, i)}T${textsTime}`)).filter(at => at > now)
   if (texts) for (const [i, list] of textsAt(s, mornings).entries()) {
     const at = mornings[i]

@@ -19,7 +19,10 @@ export default {
     const cors: Record<string, string> = env.ORIGINS.split(',').includes(origin)
       ? { 'access-control-allow-origin': origin, 'access-control-allow-headers': 'authorization, content-type', 'access-control-allow-methods': 'GET, POST, PUT, DELETE', 'access-control-max-age': '86400', vary: 'Origin' } : { vary: 'Origin' }
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors })
-    if (new URL(req.url).pathname === '/') return new Response('Maisy Dae Grooming sync is running.', { headers: cors })
+    // A calendar link holds a key, so it is only ever answered over a private connection.
+    const url = new URL(req.url)
+    if (url.protocol === 'http:' && url.hostname.endsWith('.workers.dev')) { url.protocol = 'https:'; return Response.redirect(url.href, 301) }
+    if (url.pathname === '/') return new Response('Maisy Dae Grooming sync is running.', { headers: cors })
     let r: Response
     try { r = await env.SHOP.get(env.SHOP.idFromName('shop')).fetch(req) } catch (e) { console.log(String(e)); r = fail(500, 'server') }
     const out = new Response(r.body, r)
@@ -76,9 +79,13 @@ export class Shop extends DurableObject<Env> {
       case 'DELETE /photo': this.sql.exec('delete from photos where id = ?', id ?? ''); return json({})
       case 'PUT /calendar':
         if (!/^[0-9a-f]{64}$/.test(body.id) || !text(body.data, MAX_BODY)) return fail(400, 'bad request')
-        this.setMeta('calendar', JSON.stringify({ id: body.id, data: body.data }))
+        return this.setCalendar(body.id, body.data)
+      case 'DELETE /calendar': {
+        if (!/^[0-9a-f]{64}$/.test(id ?? '')) return fail(400, 'bad request')
+        this.retire(id, 'off')
+        if (JSON.parse(this.meta('calendar') ?? 'null')?.id === id) this.sql.exec("delete from meta where k = 'calendar'")
         return json({})
-      case 'DELETE /calendar': this.sql.exec("delete from meta where k = 'calendar'"); return json({})
+      }
       case 'PUT /alerts': return this.setAlerts(body)
       case 'GET /push': return json({ key: (await this.vapid()).publicKey, on: !!device.push })
       case 'PUT /push': {
@@ -163,6 +170,19 @@ export class Shop extends DurableObject<Env> {
     return json({ accepted, records, next: last, more })
   }
 
+  /** Links that must never work again, however late a device sends something for them. */
+  retired(): Record<string, 'off' | 'replaced'> { return JSON.parse(this.meta('calendar-retired') ?? '{}') }
+  retire(id: string, why: 'off' | 'replaced') {
+    const all = Object.entries({ ...this.retired(), [id]: why })
+    this.setMeta('calendar-retired', JSON.stringify(Object.fromEntries(all.slice(-500))))
+  }
+  setCalendar(id: string, data: string) {
+    const why = this.retired()[id], old = JSON.parse(this.meta('calendar') ?? 'null')
+    if (why) return fail(410, why)
+    if (old && old.id !== id) this.retire(old.id, 'replaced')
+    this.setMeta('calendar', JSON.stringify({ id, data }))
+    return json({})
+  }
   /** For calendar apps, which can't sign in. The link holds the key; this server keeps only its hash and the locked calendar. */
   async calendar(name: string) {
     const key = /^([\w-]{43})\.ics$/.exec(name)?.[1], saved = JSON.parse(this.meta('calendar') ?? 'null')

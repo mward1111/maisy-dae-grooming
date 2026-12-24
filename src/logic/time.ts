@@ -32,3 +32,16 @@ export const validDate = (s: string) =>
 export const validTime = (s: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(s)
 export const monthName = (month: string) =>
   `${['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`
+
+export const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
+const clocks = new Map<string, Intl.DateTimeFormat>()
+/** The moment a wall clock shows this time, in the shop's zone, or this device's if none is set. */
+export function moment(wallClock: string, zone: string | null | undefined): Date {
+  if (!zone) return new Date(wallClock + ':00')
+  let clock = clocks.get(zone)
+  if (!clock) clocks.set(zone, clock = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }))
+  const wanted = Date.parse(wallClock + ':00Z')
+  const ahead = (t: number) => { const p = Object.fromEntries(clock.formatToParts(t).map(x => [x.type, Number(x.value)])); return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - t }
+  // The second look settles times just after the clocks change.
+  return new Date(wanted - ahead(wanted - ahead(wanted)))
+}

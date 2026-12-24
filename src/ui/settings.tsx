@@ -4,9 +4,9 @@ import { addFrom, keepOthers } from '../logic/merge'
 import { applyTax, parsePercent, percent } from '../logic/booking'
 import { dollars, emptyState, KINDS, markBackedUp, parseDollars, Problem, saveService, SIZES, upgrade, WORDING, type Kind, type Size, type State } from '../logic/state'
 import { fillWording, PLACEHOLDERS, saveWording } from '../logic/texts'
-import { dateLabel, dayName, dateOf, stamp, validTime } from '../logic/time'
+import { dateLabel, dayName, dateOf, deviceZone, stamp, validTime } from '../logic/time'
 import { SIZE_LABEL } from './clients'
-import { Area, attempt, Btn, Check, Confirm, Field, go, KIND_LABEL, Page, say, useData, useStore, useSync } from './pieces'
+import { Area, attempt, Btn, Check, Confirm, Field, go, KIND_LABEL, Page, Pick, say, useData, useStore, useSync } from './pieces'
 import { STATE_WORDS } from './devices'
 
 declare const BUILD: string
@@ -64,7 +64,7 @@ export function Shop() {
     if (!validTime(f.openTime) || !validTime(f.closeTime) || f.openTime >= f.closeTime) throw new Problem('Closing time must be after opening time.')
     if (!Number.isInteger(capacity) || capacity < 1 || capacity > 20) throw new Problem('Pets at once must be 1 to 20.')
     if (!Number.isInteger(remindDays) || remindDays < 1 || remindDays > 14) throw new Problem('Remind clients 1 to 14 days before.')
-    await store.update(d => { d.settings = keepOthers(opened, { shopName: f.shopName.trim(), openTime: f.openTime, closeTime: f.closeTime, closedDays: f.closedDays, capacity, remindDays }, d.settings) })
+    await store.update(d => { d.settings = keepOthers(opened, { shopName: f.shopName.trim(), openTime: f.openTime, closeTime: f.closeTime, closedDays: f.closedDays, capacity, remindDays, zone: f.zone }, d.settings) })
     say('Saved'); go('/settings')
   })
   return <Page title="Shop and hours" back="/settings">
@@ -74,6 +74,8 @@ export function Shop() {
       onChange={() => set({ ...f, closedDays: f.closedDays.includes(n) ? f.closedDays.filter(x => x !== n) : [...f.closedDays, n] })} /><span>{dayName(n)}</span></label>)}</div></fieldset>
     <Field label="Pets at once" hint="How many appointments can overlap before a time counts as full." type="number" inputMode="numeric" min="1" max="20" value={f.capacity} onText={v => set({ ...f, capacity: v })} />
     <Field label="Remind clients this many days before" type="number" inputMode="numeric" min="1" max="14" value={f.remindDays} onText={v => set({ ...f, remindDays: v })} />
+    <Pick label="Shop time zone" value={f.zone ?? deviceZone()} options={[...new Set([s.settings.zone ?? deviceZone(), deviceZone()])].map(z => [z, z.replace(/_/g, ' ')] as const)} onPick={v => set({ ...f, zone: v })} />
+    <p class="hint">Used for notifications and the calendar link. If the shop moves, open this page there to choose the new zone.</p>
     <Btn kind="main" class="wide" run={save}>Save shop</Btn>
   </Page>
 }
@@ -133,7 +135,7 @@ export function RestoreButton({ label = 'Restore from a backup' }) {
   const store = useStore(), sync = useSync(), [found, set] = useState<ReturnType<typeof readBackup> | null>(null)
   const pick = (file?: File) => file && attempt(async () => set(readBackup(await file.text())))
   if (found) return <div class="confirm"><p>This backup has {count(found.state.clients.length, 'client')} and {count(found.state.appts.length, 'visit')}. Restoring it replaces everything on {sync.connected ? 'all your devices' : 'this device'}.</p>
-    <div class="act"><Btn kind="danger" run={() => attempt(async () => { await store.replace(found); say('Backup restored'); go('/') })}>Replace with this backup</Btn><Btn onClick={() => set(null)}>Keep what I have</Btn></div></div>
+    <div class="act"><Btn kind="danger" run={() => attempt(async () => { found.state.settings.calendar = store.state.settings.calendar; await store.replace(found); say('Backup restored'); go('/') })}>Replace with this backup</Btn><Btn onClick={() => set(null)}>Keep what I have</Btn></div></div>
   return <label class="btn plain">{label}<input class="hidden" type="file" accept=".json,application/json" onChange={e => { pick(e.currentTarget.files?.[0]); e.currentTarget.value = '' }} /></label>
 }
 

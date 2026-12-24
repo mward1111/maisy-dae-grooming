@@ -61,6 +61,12 @@ test('wrong or damaged files are refused', () => {
   for (const b of bad) expect(() => readBackup(b), b.slice(0, 40)).toThrow(Problem)
   expect(readBackup(JSON.stringify(good)).state.clients).toHaveLength(2)
 })
+test('a problem after saving never repeats the change', async () => {
+  const store = await openStore(); let times = 0
+  store.subscribe(() => { if (!times++) throw new DOMException('x', 'InvalidStateError') })
+  await store.update(s => { s.pets.push({ id: s.pets.length } as any) }).catch(() => {})
+  expect((await openStore()).state.pets).toHaveLength(1)
+})
 test('storage dropped in the background, as iPhones do, is reopened', async () => {
   const store = await openStore()
   await store.update(s => saveClient(s, dana))

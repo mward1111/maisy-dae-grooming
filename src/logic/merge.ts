@@ -17,7 +17,8 @@ export function toRecords(s: State): Map<string, any> {
 
 const isObject = (x: any) => x !== null && typeof x === 'object' && !Array.isArray(x)
 export function same(a: any, b: any): boolean {
-  if (a === b) return true
+  // Missing and null both mean "not set": a setting that is new in this version isn't a change.
+  if (a === b || (a ?? null) === (b ?? null)) return true
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => same(x, b[i]))
   if (!isObject(a) || !isObject(b)) return false
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].every(k => same(a[k], b[k]))
